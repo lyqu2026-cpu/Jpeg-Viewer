@@ -6,6 +6,18 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
         return;
     };
 
+    // Warn once per mismatched image per session: the banner stays until
+    // the user closes it (or renames), and closing it keeps it hidden for
+    // that image. A different mismatched image has a different key and
+    // warns again.
+    let key = match &app.current_image_path {
+        Some(path) => format!("{}|{}", path.display(), suggested),
+        None => format!("{}|{}", current, suggested),
+    };
+    if app.rename_warning_dismissed.contains(&key) {
+        return;
+    }
+
     super::overlay_area(
         "rename_warning",
         egui::Align2::CENTER_TOP,
@@ -36,6 +48,18 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
 
                     if rename_btn.clicked() {
                         app.apply_rename_suggestion();
+                    }
+
+                    let close_btn = crate::app::ui::button(
+                        ui,
+                        egui::RichText::new(" × ")
+                            .color(ui.visuals().weak_text_color())
+                            .size(14.0),
+                    )
+                    .on_hover_text("Dismiss for this image");
+
+                    if close_btn.clicked() {
+                        app.rename_warning_dismissed.insert(key.clone());
                     }
                 });
             });

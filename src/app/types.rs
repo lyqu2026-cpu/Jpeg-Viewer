@@ -335,6 +335,10 @@ pub struct ViewerApp {
 
     // ====== FILE DETECTION ======
     pub file_type_detection: Option<FileTypeDetection>,
+    /// Rename warnings the user has closed this session, keyed by
+    /// "path|suggested-extension". A mismatched image warns once on open;
+    /// closing it keeps it hidden for that image until the app restarts.
+    pub rename_warning_dismissed: HashSet<String>,
 
     // ====== SETTINGS ======
     pub settings_manager: SettingsManager,
@@ -831,6 +835,7 @@ impl ViewerApp {
 
             // ====== FILE DETECTION ======
             file_type_detection: None,
+            rename_warning_dismissed: HashSet::new(),
 
             // ====== SETTINGS ======
             settings_manager,
