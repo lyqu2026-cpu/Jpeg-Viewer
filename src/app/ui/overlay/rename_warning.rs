@@ -2,19 +2,29 @@ use crate::app::types::ViewerApp;
 use eframe::egui;
 
 pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
-    let Some((current, suggested)) = app.get_rename_suggestion() else {
+    let suggestion = app.get_rename_suggestion();
+    let key = suggestion.as_ref().map(|(current, suggested)| {
+        match &app.current_image_path {
+            Some(path) => format!("{}|{}", path.display(), suggested),
+            None => format!("{}|{}", current, suggested),
+        }
+    });
+
+    // Warn once per arrival at a mismatched image: staying on the image
+    // keeps the same key, so a dismissed banner stays hidden; moving to
+    // another image (or away and back) changes the key and re-arms it.
+    if key != app.rename_warning_last_key {
+        app.rename_warning_dismissed_key = None;
+        app.rename_warning_last_key = key.clone();
+    }
+
+    let Some((current, suggested)) = suggestion else {
         return;
     };
-
-    // Warn once per mismatched image per session: the banner stays until
-    // the user closes it (or renames), and closing it keeps it hidden for
-    // that image. A different mismatched image has a different key and
-    // warns again.
-    let key = match &app.current_image_path {
-        Some(path) => format!("{}|{}", path.display(), suggested),
-        None => format!("{}|{}", current, suggested),
+    let Some(key) = key else {
+        return;
     };
-    if app.rename_warning_dismissed.contains(&key) {
+    if app.rename_warning_dismissed_key.as_deref() == Some(key.as_str()) {
         return;
     }
 
@@ -56,10 +66,10 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
                             .color(ui.visuals().weak_text_color())
                             .size(14.0),
                     )
-                    .on_hover_text("Dismiss for this image");
+                    .on_hover_text("Dismiss");
 
                     if close_btn.clicked() {
-                        app.rename_warning_dismissed.insert(key.clone());
+                        app.rename_warning_dismissed_key = Some(key.clone());
                     }
                 });
             });

@@ -335,10 +335,15 @@ pub struct ViewerApp {
 
     // ====== FILE DETECTION ======
     pub file_type_detection: Option<FileTypeDetection>,
-    /// Rename warnings the user has closed this session, keyed by
-    /// "path|suggested-extension". A mismatched image warns once on open;
-    /// closing it keeps it hidden for that image until the app restarts.
-    pub rename_warning_dismissed: HashSet<String>,
+    /// Key ("path|suggested-extension") of the mismatched image the
+    /// rename warning was last evaluated for. Arriving at a different
+    /// image (including coming back to a previously dismissed one)
+    /// changes the key and re-arms the warning.
+    pub rename_warning_last_key: Option<String>,
+    /// Key of the rename warning the user closed with the x button.
+    /// While staying on that image it stays hidden; it is cleared as
+    /// soon as the current key changes.
+    pub rename_warning_dismissed_key: Option<String>,
 
     // ====== SETTINGS ======
     pub settings_manager: SettingsManager,
@@ -835,7 +840,8 @@ impl ViewerApp {
 
             // ====== FILE DETECTION ======
             file_type_detection: None,
-            rename_warning_dismissed: HashSet::new(),
+            rename_warning_last_key: None,
+            rename_warning_dismissed_key: None,
 
             // ====== SETTINGS ======
             settings_manager,
