@@ -335,15 +335,16 @@ pub struct ViewerApp {
 
     // ====== FILE DETECTION ======
     pub file_type_detection: Option<FileTypeDetection>,
-    /// Key ("path|suggested-extension") of the mismatched image the
-    /// rename warning was last evaluated for. Arriving at a different
-    /// image (including coming back to a previously dismissed one)
-    /// changes the key and re-arms the warning.
+    /// Keys ("path|suggested-extension") of mismatched images whose
+    /// rename warning has already been shown during this run. Each
+    /// image warns at most once per launch: closing the banner or
+    /// navigating away from it both count as shown, so scrolling back
+    /// to it does not warn again.
+    pub rename_warning_shown: HashSet<String>,
+    /// Key of the mismatched image the rename warning was last
+    /// evaluated for, used to notice when the user leaves an image
+    /// whose banner is still open.
     pub rename_warning_last_key: Option<String>,
-    /// Key of the rename warning the user closed with the x button.
-    /// While staying on that image it stays hidden; it is cleared as
-    /// soon as the current key changes.
-    pub rename_warning_dismissed_key: Option<String>,
 
     // ====== SETTINGS ======
     pub settings_manager: SettingsManager,
@@ -840,8 +841,8 @@ impl ViewerApp {
 
             // ====== FILE DETECTION ======
             file_type_detection: None,
+            rename_warning_shown: HashSet::new(),
             rename_warning_last_key: None,
-            rename_warning_dismissed_key: None,
 
             // ====== SETTINGS ======
             settings_manager,

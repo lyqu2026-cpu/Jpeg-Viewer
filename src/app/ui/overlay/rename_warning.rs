@@ -10,11 +10,13 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
         }
     });
 
-    // Warn once per arrival at a mismatched image: staying on the image
-    // keeps the same key, so a dismissed banner stays hidden; moving to
-    // another image (or away and back) changes the key and re-arms it.
+    // Warn at most once per image per launch. Leaving an image whose
+    // banner is still open counts as shown, so scrolling away and back
+    // does not warn again; a different mismatched image warns once.
     if key != app.rename_warning_last_key {
-        app.rename_warning_dismissed_key = None;
+        if let Some(previous) = app.rename_warning_last_key.take() {
+            app.rename_warning_shown.insert(previous);
+        }
         app.rename_warning_last_key = key.clone();
     }
 
@@ -24,7 +26,7 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
     let Some(key) = key else {
         return;
     };
-    if app.rename_warning_dismissed_key.as_deref() == Some(key.as_str()) {
+    if app.rename_warning_shown.contains(&key) {
         return;
     }
 
@@ -69,7 +71,7 @@ pub fn rename_warning(app: &mut ViewerApp, ctx: &egui::Context) {
                     .on_hover_text("Dismiss");
 
                     if close_btn.clicked() {
-                        app.rename_warning_dismissed_key = Some(key.clone());
+                        app.rename_warning_shown.insert(key.clone());
                     }
                 });
             });

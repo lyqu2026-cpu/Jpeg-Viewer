@@ -103,14 +103,17 @@ impl ViewerApp {
 
         let len = self.image_entries.len();
 
-        let new_index = if self.queue_mode && !self.queue_repeat {
+        // Manual navigation stops at the first/last image instead of
+        // wrapping around. Only an explicitly repeating queue wraps;
+        // slideshow looping is governed by its own setting.
+        let new_index = if self.queue_mode && self.queue_repeat {
+            (self.current_index as i32 + direction).rem_euclid(len as i32) as usize
+        } else {
             let candidate = self.current_index as i32 + direction;
             if candidate < 0 || candidate >= len as i32 {
                 return;
             }
             candidate as usize
-        } else {
-            (self.current_index as i32 + direction).rem_euclid(len as i32) as usize
         };
 
         self.navigate_to_index_with_source(ctx, new_index, false, direction > 0);
@@ -177,7 +180,7 @@ impl ViewerApp {
         // independent from the main-view choice.
         self.navigation_transition_from_slideshow = from_slideshow;
         // Slideshow advances are always forward; manual next/previous retains
-        // the signed navigation request, including wrap-around at collection ends.
+        // the signed navigation request.
         self.navigation_transition_forward = from_slideshow || forward;
         if !from_slideshow {
             self.slideshow_previous_texture = None;
