@@ -1,6 +1,16 @@
 # JPEG Viewer
 
-[![Latest release](https://img.shields.io/github/v/release/MobinWeekend/Jpeg-Viewer?label=release)](https://github.com/MobinWeekend/Jpeg-Viewer/releases)
+> **Fork note (lyqu2026-cpu/Jpeg-Viewer):** based on upstream
+> [MobinWeekend/Jpeg-Viewer](https://github.com/MobinWeekend/Jpeg-Viewer)
+> v0.5.0. Differences: fixes an infinite background re-decode loop (high CPU)
+> when the current image's extension does not match its actual format; all
+> user data lives in a `data\` folder beside the executable (settings,
+> visibility rules, user themes, caches — existing `%APPDATA%` settings are
+> migrated on first launch); the built-in updater checks this fork; only the
+> Windows x64 portable ZIP is published. All GitHub Actions workflows are
+> manual-dispatch only.
+
+[![Latest release](https://img.shields.io/github/v/release/lyqu2026-cpu/Jpeg-Viewer?label=release)](https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases)
 [![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 
 A GPU-accelerated image viewer written in Rust, designed for everyday use across supported x64 and ARM64 platforms. JPEG Viewer aims to remain responsive on older hardware without requiring a high-end graphics card or an SSD.

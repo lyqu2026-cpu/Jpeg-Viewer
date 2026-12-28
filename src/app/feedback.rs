@@ -5,7 +5,7 @@
 
 use crate::app::types::ViewerApp;
 
-const NEW_ISSUE_URL: &str = "https://github.com/MobinWeekend/Jpeg-Viewer/issues/new";
+const NEW_ISSUE_URL: &str = "https://github.com/lyqu2026-cpu/Jpeg-Viewer/issues/new";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Feedback {

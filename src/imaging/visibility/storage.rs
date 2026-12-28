@@ -13,7 +13,16 @@ pub(super) fn config_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    dirs::config_dir().map(|dir| dir.join("Jpeg Viewer").join("visibility.json"))
+    let target = crate::portable::data_dir().join("visibility.json");
+    if !target.exists()
+        && let Some(config_root) = dirs::config_dir()
+    {
+        crate::portable::migrate_legacy_file(
+            &target,
+            &config_root.join("Jpeg Viewer").join("visibility.json"),
+        );
+    }
+    Some(target)
 }
 
 pub(super) fn backup_file(path: &Path) -> PathBuf {

@@ -11,8 +11,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/MobinWeekend/Jpeg-Viewer/releases/latest";
-const OFFICIAL_RELEASE_PREFIX: &str = "https://github.com/MobinWeekend/Jpeg-Viewer/releases/";
+    "https://api.github.com/repos/lyqu2026-cpu/Jpeg-Viewer/releases/latest";
+const OFFICIAL_RELEASE_PREFIX: &str = "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/";
 const AUTOMATIC_CHECK_INTERVAL_SECONDS: i64 = 7 * 24 * 60 * 60;
 const MAX_RELEASE_RESPONSE_BYTES: usize = 1_048_576;
 const MAX_RELEASE_RESPONSE_BYTES_TEXT: &str = "1048576";
@@ -468,7 +468,7 @@ fn valid_release_asset(name: &str, download_url: &str) -> bool {
         && !name.contains('/')
         && !name.contains('\\')
         && download_url
-            .starts_with("https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/")
+            .starts_with("https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/")
 }
 
 fn parse_release_response(body: &[u8]) -> Result<ReleaseInfo, String> {
@@ -609,11 +609,11 @@ mod tests {
         let response = br#"{
             "tag_name": "v1.2.3",
             "name": "JPEG Viewer 1.2.3",
-            "html_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/tag/v1.2.3",
+            "html_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/tag/v1.2.3",
             "published_at": "2026-11-20T12:00:00Z",
             "assets": [{
                 "name": "JPEG-Viewer-Windows-x64.exe",
-                "browser_download_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Windows-x64.exe"
+                "browser_download_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Windows-x64.exe"
             }],
             "draft": false,
             "prerelease": false
@@ -629,7 +629,7 @@ mod tests {
                 .get("JPEG-Viewer-Windows-x64.exe")
                 .map(String::as_str),
             Some(
-                "https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Windows-x64.exe"
+                "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Windows-x64.exe"
             )
         );
     }
@@ -639,10 +639,10 @@ mod tests {
         let response = br#"{
             "tag_name": "v1.2.3",
             "name": "JPEG Viewer 1.2.3",
-            "html_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/tag/v1.2.3",
+            "html_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/tag/v1.2.3",
             "assets": [{
                 "name": "JPEG-Viewer-Linux-x64.AppImage",
-                "browser_download_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Linux-x64.AppImage"
+                "browser_download_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/v1.2.3/JPEG-Viewer-Linux-x64.AppImage"
             }],
             "draft": false,
             "prerelease": false
@@ -663,10 +663,10 @@ mod tests {
         let response = format!(
             r#"{{
                 "tag_name": "v1.2.3",
-                "html_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/tag/v1.2.3",
+                "html_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/tag/v1.2.3",
                 "assets": [{{
                     "name": "app.zip",
-                    "browser_download_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/v1.2.3/app.zip",
+                    "browser_download_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/v1.2.3/app.zip",
                     "digest": "sha256:{digest}",
                     "size": 42
                 }}]
@@ -696,7 +696,7 @@ mod tests {
     fn rejects_prereleases() {
         let response = br#"{
             "tag_name": "v1.2.3-rc.1",
-            "html_url": "https://github.com/MobinWeekend/Jpeg-Viewer/releases/tag/v1.2.3-rc.1",
+            "html_url": "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/tag/v1.2.3-rc.1",
             "draft": false,
             "prerelease": true
         }"#;

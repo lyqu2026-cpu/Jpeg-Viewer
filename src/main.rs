@@ -11,6 +11,7 @@ mod input;
 #[cfg(debug_assertions)]
 mod io_metrics;
 mod platform;
+mod portable;
 mod settings;
 mod ui_theme;
 

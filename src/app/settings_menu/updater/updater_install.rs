@@ -19,7 +19,7 @@ use std::sync::mpsc::Sender;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const OFFICIAL_DOWNLOAD_PREFIX: &str =
-    "https://github.com/MobinWeekend/Jpeg-Viewer/releases/download/";
+    "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases/download/";
 #[cfg(target_os = "linux")]
 const FLATPAK_APP_ID: &str = "com.jpegviewer.JpegViewer";
 

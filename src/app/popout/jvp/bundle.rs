@@ -114,9 +114,8 @@ pub(super) fn write_bundled_image(member_path: &str, bytes: &[u8]) -> Result<Pat
     } else {
         extension
     };
-    let root = dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Jpeg Viewer")
+    let root = crate::portable::data_dir()
+        .join("cache")
         .join("jvp-images");
     fs::create_dir_all(&root)
         .map_err(|error| format!("Could not create the JVP image cache: {error}"))?;

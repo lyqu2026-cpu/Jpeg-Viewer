@@ -517,27 +517,29 @@ impl SettingsManager {
         }
     }
 
-    /// Get the per-user settings path, using the platform's standard config directory.
-    /// Existing portable settings are migrated on first launch when possible.
+    /// Get the settings path inside the portable `data` directory beside
+    /// the executable. Settings from the per-user config directory (or a
+    /// legacy file beside the executable) are migrated on first launch.
     fn get_settings_path() -> PathBuf {
         let filename = "settings.ini";
-        let config_root = dirs::config_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let app_dir = config_root.join("Jpeg Viewer");
-        let target = app_dir.join(filename);
+        let target = crate::portable::data_dir().join(filename);
 
-        if !target.exists()
-            && let Ok(exe_path) = std::env::current_exe()
-            && let Some(parent) = exe_path.parent()
-        {
-            for legacy_name in ["jpeg_viewer settings.ini", "settings.ini"] {
-                let legacy = parent.join(legacy_name);
-                if legacy.is_file()
-                    && fs::create_dir_all(&app_dir).is_ok()
-                    && fs::copy(&legacy, &target).is_ok()
-                {
-                    break;
+        if !target.exists() {
+            if let Some(config_root) = dirs::config_dir() {
+                crate::portable::migrate_legacy_file(
+                    &target,
+                    &config_root.join("Jpeg Viewer").join(filename),
+                );
+            }
+            if !target.exists()
+                && let Ok(exe_path) = std::env::current_exe()
+                && let Some(parent) = exe_path.parent()
+            {
+                for legacy_name in ["jpeg_viewer settings.ini", "settings.ini"] {
+                    crate::portable::migrate_legacy_file(&target, &parent.join(legacy_name));
+                    if target.exists() {
+                        break;
+                    }
                 }
             }
         }

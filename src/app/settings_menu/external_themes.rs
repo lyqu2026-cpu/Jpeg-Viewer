@@ -622,11 +622,7 @@ fn open_user_theme_folder(app: &mut ViewerApp) {
 }
 
 pub(super) fn user_theme_directory() -> PathBuf {
-    let root = dirs::data_local_dir()
-        .or_else(dirs::config_dir)
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    root.join("JPEG Viewer").join("themes")
+    crate::portable::data_dir().join("themes")
 }
 
 pub(super) fn is_user_theme_file(path: &Path) -> bool {

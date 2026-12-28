@@ -1,8 +1,8 @@
 use crate::app::types::ViewerApp;
 use eframe::egui;
 
-const PROJECT_URL: &str = "https://github.com/MobinWeekend/Jpeg-Viewer";
-const RELEASES_URL: &str = "https://github.com/MobinWeekend/Jpeg-Viewer/releases";
+const PROJECT_URL: &str = "https://github.com/lyqu2026-cpu/Jpeg-Viewer";
+const RELEASES_URL: &str = "https://github.com/lyqu2026-cpu/Jpeg-Viewer/releases";
 const INSTAGRAM_URL: &str = "https://www.instagram.com/artofweekend/";
 const X_URL: &str = "https://x.com/ArtOfWeekend";
 
