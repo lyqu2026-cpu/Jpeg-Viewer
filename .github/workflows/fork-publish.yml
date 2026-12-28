@@ -1,0 +1,50 @@
+name: Publish fork release assets
+
+# Manual only. Uploads the Windows x64 portable ZIP from a previous
+# release.yml artifacts-only run to an existing GitHub Release, together
+# with a SHA256SUMS file for the built-in updater.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "release.yml run ID that produced the Windows artifact"
+        required: true
+        type: string
+      artifact_name:
+        description: "Windows artifact name from that run"
+        required: true
+        type: string
+        default: windows-0.5.0-fork.1-x64
+      tag:
+        description: "Existing release tag to upload assets to"
+        required: true
+        type: string
+        default: v0.5.0-fork.1
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Upload portable ZIP and SHA256SUMS
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Windows artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "${{ inputs.run_id }}" --name "${{ inputs.artifact_name }}" --dir dist
+
+      - name: Upload portable ZIP and checksums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -la
+          portable=(JPEG-Viewer-*-Windows-Portable-x64.zip)
+          test "${#portable[@]}" -eq 1
+          sha256sum "${portable[0]}" > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "${{ inputs.tag }}" "${portable[0]}" SHA256SUMS --clobber
