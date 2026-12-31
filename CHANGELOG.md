@@ -6,7 +6,24 @@
 
 ## Unreleased
 
+### COSMIC and GNOME themes
+- Image info button, image counter and the previous/next buttons beside slideshow are off by default; previous/next side buttons are on. Explicit user choices still win.
+- Previous / next side buttons are slimmer, sit closer to the edges and no longer jump while the window is resized. Fitted images leave room for them.
+- Side buttons sit 8 px from the edges, and the floating toolbar has a gap below the title or menu bar and even spacing.
+- Wrapping the window around the image measures the real window chrome for any theme, respects UI scale and the OS frame, and keeps a 72 px monitor edge padding by default.
+- One sidebar toggle, placed before the menu button; the sidebar header button and edge handle are gone.
+- The Masonry Tags filter is a drop-down like its neighbours.
+- Slideshow: the options row is replaced by a pop-up next to Pause (time per photo in seconds, loop, order, motion). Controls fade during playback unless auto-hide is set to Off.
+- Fitted images only leave room for navigation that stays on screen. When it auto-hides (user or theme setting, and in fullscreen) no room is reserved.
+- A fullscreen toggle follows the zoom controls while the desktop menu bar is enabled.
+
+### Fixed
+- The hamburger menu no longer appears alongside the desktop menu bar when the window uses the OS/desktop frame.
+- Fitted images stay clear of the floating navigation toolbar.
+
 ### Improved
+- Space now advances to the next image; P toggles GIF playback and O resets GIF speed to 1×. The Help window and Quick Start shortcut reference use the updated bindings.
+- Fullscreen places the sidebar control immediately before the hamburger menu, and the main-view Map button recalculates its measured size after theme/font metric changes.
 - Slide transitions now offer Horizontal and Vertical axes. The entry side follows navigation: Next enters from the right/bottom and Previous enters from the left/top, including wrapped next/previous navigation.
 - Cyberpunk glitch intensity now scales row displacement, chromatic ghost fragments, scanline accents, and glitch animation speed so the slider has a clear visual effect.
 - Dissolve to blocks now uses 1–16px blocks, with the largest-block slider limited to 4–16px. Dithering circles grow from 1px dots to slightly beyond each holding cell so the final reveal has no gaps.
@@ -16,6 +33,9 @@
 - Removed unused Dial-up reveal preference re-exports from the `ui_theme` module.
 
 ### Added
+- Added Masonry multi-select tag filters for Favorites, map data availability, System tags, and configured exclusion headers. Selected tags use AND matching and are saved with workspace tabs.
+- Added independent Viewing → Navigation UI elements switches for the side Previous/Next buttons and the Previous/Next buttons beside Slideshow, plus a slideshow options menu for the latter. The slideshow button remains visible when those adjacent buttons are hidden.
+- Added double-click zoom-in to the full-size map and a shared map icon/button treatment in Masonry and the main view.
 - Added a dedicated Settings → Navigation transitions category with independent transition selectors for manual main-view navigation and automatic slideshow playback.
 - Added Fade, Slide, the jittered Windows 98 Dial-up reveal, Cyberpunk glitch, Dissolve to blocks, Dithering gradient fade, Book page flip, and Glass shatter effects, plus Instant and Random choices.
 - Added effect-specific controls for 50–2000ms transition duration, slide direction, dial-up strip density, glitch intensity, 4–16px largest dissolve blocks, and dither cell size/gradient direction. Main-view and slideshow parameters are saved independently, including separate Slide and Dithering directions.
@@ -27,6 +47,7 @@
 - Large virtual-texture images use an immediate transition fallback because their tile renderer does not expose a single outgoing texture for the shared compositor.
 
 ### Fixed
+- Fixed the Masonry Open Map control height and the main-view Map button becoming compressed after a theme change.
 - Fixed main-view context menus disappearing after a second right-click: the repositioning click is ignored by popup dismissal, while ordinary clicks and Escape retain their existing close behavior.
 - Fixed the Masonry format dropdown showing globally supported extensions that are absent from the current collection. It now lists only unique extensions found in the current Masonry entries, with the result cached until that collection changes.
 - Fixed saving modified settings into legacy schema-v1 user themes: the save workflow now upgrades the theme to schema v2 before writing numeric corner-radius values, preventing `light.geometry.corner_radii` validation failures. Added a regression test for the legacy-theme overwrite path.

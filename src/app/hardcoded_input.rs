@@ -107,7 +107,11 @@ impl ViewerApp {
         viewport: egui::Rect,
         pointer: Option<egui::Pos2>,
     ) {
-        let (fit_zoom, fit_pan, _) = self.fitted_view_transform(texture_size, viewport.size());
+        let fit_area = ctx
+            .data(|data| data.get_temp(crate::app::ui::central_panel::image_fit_rect_id()))
+            .unwrap_or(viewport);
+        let (fit_zoom, fit_pan, _) =
+            self.fitted_view_transform_in(texture_size, viewport, fit_area);
         let fitted = (self.zoom - fit_zoom).abs() <= fit_zoom * 0.005
             && ((self.pan - fit_pan) * self.zoom).length() <= 2.0;
         // An image that fits exactly at 100% has nothing to switch to.
@@ -135,6 +139,20 @@ impl ViewerApp {
     }
 
     // Handle mouse input on the image response.
+    /// Fullscreen mouse binding for panels that have no image mouse handling.
+    pub(crate) fn handle_panel_middle_click(&mut self, ui: &egui::Ui, ctx: &egui::Context) {
+        use crate::input::shortcuts::ViewerCommand::ToggleFullscreen;
+        let clicked = ui.rect_contains_pointer(ui.max_rect())
+            && self
+                .input_bindings
+                .mouse
+                .get(&ToggleFullscreen)
+                .is_some_and(|bindings| ctx.input(|i| bindings.iter().any(|b| b.matches(i))));
+        if clicked {
+            self.handle_command(ctx, ToggleFullscreen);
+        }
+    }
+
     pub fn handle_image_mouse_input(
         &mut self,
         ctx: &egui::Context,
@@ -180,6 +198,17 @@ impl ViewerApp {
             self.main_view_pan_drag_active = false;
             self.main_view_window_drag_active = false;
         }
+
+        // Runs even while the pointer is on the scrollbar, which would
+        // otherwise make the image "not hovered" and hide the bar.
+        let wheel_scrolls = match image_rect {
+            Some(rect) if !self.inspect_mode && self.edit_session.is_none() => {
+                let texture = rect.size() / self.zoom.max(0.001);
+                let view = pan_viewport.unwrap_or(response.rect);
+                self.handle_long_view(ctx, texture, view, response.hovered())
+            }
+            _ => false,
+        };
 
         if !response.hovered() && !left_down && !right_down {
             return;
@@ -277,6 +306,7 @@ impl ViewerApp {
                 response.hovered(),
                 pointer_over_other_layer,
                 self.b_ctrl_invert,
+                wheel_scrolls,
             ) {
                 // Double-click steps between fit and 100%. The Fit menu item and
                 // button still always fit.
@@ -463,6 +493,12 @@ impl ViewerApp {
                 }
             }
 
+            let map_active =
+                self.workspace.active_kind() == crate::app::workspace::WorkspaceTabKind::Map;
+            if map_active {
+                crate::app::queues::map_input(self, ctx);
+            }
+
             // Standard keyboard shortcuts
             let compare_active = self
                 .workspace
@@ -481,11 +517,16 @@ impl ViewerApp {
                 {
                     continue;
                 }
+                if map_active && crate::app::queues::map_command(self, ctx, &command) {
+                    continue;
+                }
                 self.handle_command(ctx, command);
             }
 
             // Delete key handling
-            self.handle_delete_key(ctx);
+            if !map_active {
+                self.handle_delete_key(ctx);
+            }
         }
 
         // Drag & drop

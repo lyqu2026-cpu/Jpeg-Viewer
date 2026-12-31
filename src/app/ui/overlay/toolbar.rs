@@ -107,7 +107,7 @@ pub(super) fn toolbar_frame_mode(ctx: &egui::Context, compact: bool) -> egui::Fr
 /// Apply the optional toolbar foreground to text and interactive controls inside
 /// the toolbar's local child UI. This keeps the theme override scoped to toolbar
 /// contents instead of changing the application's global widget palette.
-fn apply_toolbar_foreground(ui: &mut egui::Ui, ctx: &egui::Context) {
+pub(crate) fn apply_toolbar_foreground(ui: &mut egui::Ui, ctx: &egui::Context) {
     let tokens = crate::ui_theme::active_theme_paint_tokens(ctx);
     let preferred = tokens.as_ref().and_then(|tokens| tokens.toolbar_foreground);
     let background = tokens
@@ -182,15 +182,17 @@ pub fn render_top_toolbar(
                 ui,
                 content_width,
                 |this, ui, budget, row_start| {
-                    let native_window_titlebar =
-                        crate::app::ui::uses_native_titlebar(this.settings_manager.get());
-                    if !this.workspace_tab_strip_hosts_hamburger(ctx)
-                        && (!crate::app::ui::uses_desktop_menu_bar(ctx) || native_window_titlebar)
-                    {
-                        this.render_hamburger_ui(ui);
-                    }
                     let fullscreen =
                         ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+                    let hamburger_is_in_tab_strip = this.workspace_tab_strip_hosts_hamburger(ctx);
+                    let show_hamburger =
+                        !hamburger_is_in_tab_strip && !crate::app::ui::uses_desktop_menu_bar(ctx);
+                    if super::toolbar_needs_sidebar_toggle(this, ctx) {
+                        super::render_header_sidebar_toggle(this, ui);
+                    }
+                    if show_hamburger {
+                        this.render_hamburger_ui(ui);
+                    }
                     let masonry_is_in_fullscreen_strip =
                         fullscreen && this.workspace_tab_strip_visible(ctx);
                     if !crate::app::ui::uses_desktop_menu_bar(ctx)
@@ -215,6 +217,7 @@ pub fn render_top_toolbar(
                         this.zoom_out_ui(ctx, ui);
                         this.zoom_text(ctx, ui);
                         this.zoom_in_ui(ctx, ui);
+                        this.fullscreen_button_ui(ctx, ui);
                     }
                     if this.is_gif && max_width >= 300.0 {
                         separator(ui, space);
@@ -260,7 +263,6 @@ pub fn render_bottom_toolbar(
     if custom_titlebar_navigation
         && !crate::ui_theme::navigation_metadata_enabled(app.settings_manager.get(), ctx)
         && !app.is_gif
-        && !app.slideshow_enabled
     {
         return;
     }
@@ -301,11 +303,6 @@ pub fn render_bottom_toolbar(
             content_width,
             |this, ui, budget, _row_start| {
                 ui.vertical(|ui| {
-                    if this.slideshow_enabled {
-                        render_slideshow_options_row(this, ctx, ui);
-                        ui.separator();
-                    }
-
                     if custom_titlebar_navigation {
                         ui.horizontal_centered(|ui| {
                             // Measure from the beginning of THIS row.
@@ -324,9 +321,7 @@ pub fn render_bottom_toolbar(
                         });
                     } else {
                         ui.horizontal_centered(|ui| {
-                            this.navigation_previous_ui(ctx, ui);
-                            this.slideshow_ui(ctx, ui);
-                            this.navigation_next_ui(ctx, ui);
+                            this.navigation_slideshow_controls_ui(ctx, ui, 0.0);
                         });
                     }
                 });
@@ -451,27 +446,11 @@ pub fn render_positioned_toolbar(
                                 );
                             },
                         );
-                        if app.slideshow_enabled && !app.image_entries.is_empty() {
-                            ui.separator();
-                            render_slideshow_options_row(app, ctx, ui);
-                        }
                     });
                 } else {
                     // A plain vertical layout lets each row keep its natural width;
                     // the Area's center anchor positions the resulting content block.
                     ui.vertical(|ui| {
-                        if app.slideshow_enabled
-                            && crate::ui_theme::active_theme_paint_tokens(ctx).is_some_and(
-                                |tokens| {
-                                    tokens.toolbar_slideshow_position
-                                    == crate::ui_theme::ThemeToolbarSlideshowPosition::BeforePrimary
-                                },
-                            )
-                            && !app.image_entries.is_empty()
-                        {
-                            render_slideshow_options_row_intrinsic(app, ctx, ui);
-                            ui.separator();
-                        }
                         render_positioned_primary_row(
                             app,
                             ctx,
@@ -482,18 +461,6 @@ pub fn render_positioned_toolbar(
                             placement,
                             content_width,
                         );
-                        if app.slideshow_enabled
-                            && crate::ui_theme::active_theme_paint_tokens(ctx).is_none_or(
-                                |tokens| {
-                                    tokens.toolbar_slideshow_position
-                                    == crate::ui_theme::ThemeToolbarSlideshowPosition::AfterPrimary
-                                },
-                            )
-                            && !app.image_entries.is_empty()
-                        {
-                            ui.separator();
-                            render_slideshow_options_row_intrinsic(app, ctx, ui);
-                        }
                     });
                 }
             });
@@ -519,7 +486,13 @@ fn render_full_width_primary_row(
     let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
     let native_window_titlebar = crate::app::ui::uses_native_titlebar(app.settings_manager.get());
     let hamburger_is_in_tab_strip = app.workspace_tab_strip_hosts_hamburger(ctx);
-    if native_window_titlebar || (fullscreen && !hamburger_is_in_tab_strip) {
+    let show_hamburger = !hamburger_is_in_tab_strip
+        && (native_window_titlebar || fullscreen)
+        && !crate::app::ui::uses_desktop_menu_bar(ctx);
+    if super::toolbar_needs_sidebar_toggle(app, ctx) {
+        super::render_header_sidebar_toggle(app, ui);
+    }
+    if show_hamburger {
         app.render_hamburger_ui(ui);
         separator(ui, 1.0);
     }
@@ -546,14 +519,13 @@ fn render_full_width_primary_row(
     // Classic controls are aligned left within the central viewport, never over
     // the docked sidebars. Narrow viewports use only the essential navigation trio.
     if !app.image_entries.is_empty() {
-        app.navigation_previous_ui(ctx, ui);
-        app.slideshow_ui(ctx, ui);
-        app.navigation_next_ui(ctx, ui);
+        app.navigation_slideshow_controls_ui(ctx, ui, 0.0);
         if !ultra_compact {
             separator(ui, 1.0);
             app.zoom_out_ui(ctx, ui);
             app.zoom_text(ctx, ui);
             app.zoom_in_ui(ctx, ui);
+            app.fullscreen_button_ui(ctx, ui);
             if app.is_gif {
                 separator(ui, 1.0);
                 app.gif_controls_ui(ui);
@@ -574,39 +546,6 @@ fn render_full_width_primary_row(
     }
 }
 
-fn render_slideshow_options_row_intrinsic(
-    app: &mut ViewerApp,
-    ctx: &egui::Context,
-    ui: &mut egui::Ui,
-) {
-    // Slideshow settings contain several controls. Let them wrap instead of
-    // extending beyond the centered toolbar or being clipped at narrower widths.
-    slideshow_options_frame(ui, |row| app.slideshow_speed_ui(ctx, row));
-}
-
-fn render_slideshow_options_row(app: &mut ViewerApp, ctx: &egui::Context, ui: &mut egui::Ui) {
-    // The original JPEG Viewer layout has a narrower, floating toolbar than the
-    // theme-positioned layouts. Wrap controls directly in the available region so
-    // the content determines the height instead of reserving a zero-height row.
-    slideshow_options_frame(ui, |row| app.slideshow_speed_ui(ctx, row));
-}
-
-fn slideshow_options_frame(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
-    let visuals = ui.visuals().clone();
-    egui::Frame::new()
-        .fill(visuals.faint_bg_color)
-        .stroke(egui::Stroke::new(
-            0.8,
-            visuals.widgets.noninteractive.bg_stroke.color,
-        ))
-        .corner_radius(crate::ui_theme::toolbar_corner_radius(ui.ctx()))
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.horizontal_wrapped(content);
-        });
-}
-
 fn render_positioned_primary_row(
     app: &mut ViewerApp,
     ctx: &egui::Context,
@@ -618,6 +557,8 @@ fn render_positioned_primary_row(
     width_budget: f32,
 ) {
     ui.horizontal_centered(|ui| {
+        // One gap between every control; uneven separators are not used here.
+        ui.spacing_mut().item_spacing.x = if compact { 4.0 } else { 8.0 };
         let row_start = ui.next_widget_position().x;
         let has_images = !app.image_entries.is_empty();
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
@@ -627,9 +568,14 @@ fn render_positioned_primary_row(
             // If the sole Viewer hides the row, keep the menu reachable here.
             !app.workspace_tab_strip_visible(ctx)
         } else {
-            crate::app::ui::uses_native_titlebar(app.settings_manager.get())
-                || (!has_desktop_menu_bar && (!ultra_compact || !has_images))
+            !has_desktop_menu_bar
+                && (crate::app::ui::uses_native_titlebar(app.settings_manager.get())
+                    || !ultra_compact
+                    || !has_images)
         };
+        if super::toolbar_needs_sidebar_toggle(app, ctx) {
+            super::render_header_sidebar_toggle(app, ui);
+        }
         if has_hamburger {
             app.render_hamburger_ui(ui);
         }
@@ -652,34 +598,26 @@ fn render_positioned_primary_row(
         }
 
         if has_images {
-            if has_hamburger || has_images {
-                separator(ui, if compact { 8.0 } else { 1.0 });
-            }
-
             // The primary navigation trio remains available even when sidebars
             // leave a narrow central view. Optional controls are progressively
             // omitted rather than forcing the overlay outside the main viewport.
-            app.navigation_previous_ui(ctx, ui);
-            app.slideshow_ui(ctx, ui);
-            app.navigation_next_ui(ctx, ui);
+            app.navigation_slideshow_controls_ui(ctx, ui, 0.0);
 
             let narrow_view = width_budget < 280.0;
             if !ultra_compact && !narrow_view {
-                separator(ui, if compact { 8.0 } else { 1.0 });
                 app.zoom_out_ui(ctx, ui);
                 app.zoom_text(ctx, ui);
                 app.zoom_in_ui(ctx, ui);
+                app.fullscreen_button_ui(ctx, ui);
             }
 
             if app.is_gif && !auto_compact_for_toolbar(compact, ultra_compact) && !narrow_view {
-                separator(ui, if compact { 8.0 } else { 1.0 });
                 app.gif_controls_ui(ui);
             }
 
             if width_budget >= 340.0
                 && crate::ui_theme::navigation_metadata_enabled(app.settings_manager.get(), ctx)
             {
-                separator(ui, 1.0);
                 let consumed = (ui.next_widget_position().x - row_start).max(0.0);
                 app.file_metadata_button_with_width(ui, (width_budget - consumed).max(0.0));
             }
@@ -751,11 +689,14 @@ pub fn render_bottom_right_toolbar(app: &mut ViewerApp, ctx: &egui::Context, rig
         )
     };
 
-    overlay_area(id, anchor, offset, ctx).show(ctx, |ui| {
+    let counter = overlay_area(id, anchor, offset, ctx).show(ctx, |ui| {
         render_toolbar_ui(app, ctx, ui, 0.0, |this, ui, _budget, _row_start| {
             render_image_counter(this, ui);
         });
     });
+    // Lets the Map button keep clear of the counter.
+    let shown = (ctx.cumulative_frame_nr(), counter.response.rect);
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("counter_rect"), shown));
 }
 
 /// Force egui to remeasure an auto-sized toolbar when its layout constraints change.

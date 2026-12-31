@@ -911,7 +911,7 @@ fn test_default_settings() {
     assert!(!settings.start_fullscreen);
     assert_eq!(settings.session_restore_preference, "never");
     assert_eq!(settings.new_tab_recent_rows, 1);
-    assert_eq!(settings.fit_window_monitor_offset, 64.0);
+    assert_eq!(settings.fit_window_monitor_offset, 72.0);
 }
 
 #[test]
@@ -1086,4 +1086,44 @@ fn legacy_native_padding_is_migrated_to_jpeg_viewer_theme_id() {
         Some(&[7.0, 8.0, 9.0, 10.0])
     );
     let _ = fs::remove_file(path);
+}
+
+
+#[test]
+fn slideshow_navigation_visibility_preference_round_trips() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("jpeg-viewer-slideshow-nav-{unique}.ini"));
+    let mut settings = AppSettings::default();
+    settings.show_slideshow_navigation_buttons = false;
+    SettingsManager::save_to_file(&path, &settings).unwrap();
+
+    let mut error = None;
+    let loaded = SettingsManager::load_from_file(&path, &mut error);
+    assert!(error.is_none());
+    assert!(!loaded.show_slideshow_navigation_buttons);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn old_map_theme_file_moves_into_settings() {
+    let dir = std::env::temp_dir().join(format!("jv-map-theme-{:x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("map-theme.txt"), "2").unwrap();
+    let mut manager = SettingsManager {
+        path: dir.join("settings.ini"),
+        settings: AppSettings::default(),
+        last_error: None,
+        dirty: false,
+        dirty_since: None,
+    };
+
+    manager.import_map_theme();
+
+    assert!(!dir.join("map-theme.txt").exists());
+    let saved = std::fs::read_to_string(dir.join("settings.ini")).unwrap();
+    assert!(saved.contains("map_theme=2"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

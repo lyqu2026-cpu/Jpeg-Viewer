@@ -94,10 +94,79 @@ fn browse_sidebar_items(app: &ViewerApp) -> (Vec<BrowseSidebarItem>, usize) {
     (items, current_grid_index)
 }
 
-fn render_browse_sort_control(app: &mut ViewerApp, ui: &mut egui::Ui) {
+/// Gear button opening the list-end options in a balloon beside the sidebar.
+fn render_browse_options(app: &mut ViewerApp, ui: &mut egui::Ui, height: f32) {
+    let button = ui.add(
+        crate::app::ui::AppButton::icon_only(crate::app::ui::SvgIcon::Settings, "Browse options")
+            .height_multiplier(0.0)
+            .min_size(egui::vec2(height, height))
+            .tooltip("Browse options"),
+    );
+    // Anchor to the panel's edges so the balloon never covers the sidebar.
+    let panel = ui.clip_rect();
+    let anchor = egui::Rect::from_x_y_ranges(panel.x_range(), button.rect.y_range());
+    egui::Popup::from_toggle_button_response(&button)
+        .anchor(anchor)
+        .align(egui::RectAlign::RIGHT_START)
+        .gap(8.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_max_width(260.0);
+            crate::app::settings_menu::viewing::render_list_end(app, ui);
+        });
+}
+
+/// Image count, sort order and options. One row when they fit, otherwise the
+/// sort order moves to its own row so nothing overlaps in a slim sidebar.
+fn render_browse_header(app: &mut ViewerApp, ui: &mut egui::Ui, count: usize, extra_tabs: usize) {
+    const ONE_ROW_WIDTH: f32 = 260.0;
+    const SORT_LABEL_WIDTH: f32 = 130.0;
+
+    let width = ui.available_width();
+    // Every control gets this height, so their edges line up.
+    let height = ui.spacing().interact_size.y.max(26.0);
+    let row = |ui: &mut egui::Ui, content: &mut dyn FnMut(&mut egui::Ui)| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(height);
+                ui.spacing_mut().interact_size.y = height;
+                ui.spacing_mut().button_padding.y = 2.0;
+                content(ui);
+            },
+        );
+    };
+    let counts = |ui: &mut egui::Ui| {
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(format!("{count} images")).strong()).truncate());
+            if extra_tabs > 0 {
+                ui.weak(format!("+{extra_tabs}"))
+                    .on_hover_text("Open in tabs, outside the Browse folder");
+            }
+        });
+    };
+    if width >= ONE_ROW_WIDTH {
+        row(ui, &mut |ui| {
+            render_browse_options(app, ui, height);
+            render_browse_sort_control(app, ui, true);
+            counts(ui);
+        });
+    } else {
+        row(ui, &mut |ui| {
+            render_browse_options(app, ui, height);
+            counts(ui);
+        });
+        row(ui, &mut |ui| {
+            render_browse_sort_control(app, ui, width >= SORT_LABEL_WIDTH);
+        });
+    }
+}
+
+fn render_browse_sort_control(app: &mut ViewerApp, ui: &mut egui::Ui, label: bool) {
     let old_method = app.sort_method;
-    ui.horizontal(|ui| {
-        ui.label("Sort:");
+    // The row runs right to left, so the label comes after its control.
+    {
         let selected_label = match app.sort_method {
             crate::imaging::sort::SortMethod::Natural => "Natural",
             crate::imaging::sort::SortMethod::DateNewest => "Newest",
@@ -107,6 +176,8 @@ fn render_browse_sort_control(app: &mut ViewerApp, ui: &mut egui::Ui) {
             crate::imaging::sort::SortMethod::Shuffle => "Shuffle",
         };
         egui::ComboBox::from_id_salt("sort_method_combobox")
+            .width(0.0)
+            .truncate()
             .selected_text(selected_label)
             .show_ui(ui, |ui| {
                 ui.selectable_value(
@@ -140,7 +211,10 @@ fn render_browse_sort_control(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     "Shuffle",
                 );
             });
-    });
+        if label {
+            ui.label("Sort:");
+        }
+    }
     if old_method != app.sort_method {
         app.sort_primary_viewer_entries();
     }
@@ -219,14 +293,6 @@ fn paint_image_tab_controls(
     close_response.clicked()
 }
 
-fn blend_sidebar_color(from: egui::Color32, to: egui::Color32, amount: f32) -> egui::Color32 {
-    let t = amount.clamp(0.0, 1.0);
-    let [fr, fg, fb, fa] = from.to_srgba_unmultiplied();
-    let [tr, tg, tb, ta] = to.to_srgba_unmultiplied();
-    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
-    egui::Color32::from_rgba_unmultiplied(mix(fr, tr), mix(fg, tg), mix(fb, tb), mix(fa, ta))
-}
-
 pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut sidebar_wanted = app.settings_manager.get().show_file_sidebar;
     let sidebar_wanted_before_panel = sidebar_wanted;
@@ -295,29 +361,7 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
             ui.set_min_width(0.0);
             ui.set_max_width(sidebar_content_width);
 
-            ui.horizontal_wrapped(|ui| {
-                // With the custom title bar enabled, the sidebar drawer control
-                // already lives in the title bar. Keep this in-sidebar duplicate
-                // only when Windows/native decorations own the title bar.
-                if crate::app::ui::uses_native_titlebar(&sidebar_settings) {
-                    let hide_sidebar = ui.add(
-                        egui::Button::new("")
-                            .frame(false)
-                            .min_size(egui::vec2(30.0, 28.0)),
-                    );
-                    crate::app::ui::helpers::paint_sidebar_drawer_icon(
-                        ui,
-                        hide_sidebar.rect,
-                        false,
-                    );
-                    if hide_sidebar.on_hover_text("Hide sidebar").clicked() {
-                        let _ = app.settings_manager.update(|settings| {
-                            settings.show_file_sidebar = false;
-                        });
-                    }
-                }
-                ui.heading("JPEG Viewer");
-            });
+            ui.heading("JPEG Viewer");
 
             ui.separator();
 
@@ -444,6 +488,8 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
 
             ui.separator();
 
+            app.handle_panel_middle_click(ui, ctx);
+
             // Keep every tab's content area tied to the panel width. This is
             // intentionally independent of the active tab's widget contents.
             let tab_content_width = ui.available_width().max(0.0);
@@ -478,32 +524,92 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
                     .iter()
                     .filter(|item| item.browse_index.is_none())
                     .count();
+                // Row 1: how many, and their order. Row 2: what to do with them.
+                render_browse_header(app, ui, browse_items.len(), extra_tabs);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{} images", browse_items.len()));
-                    if extra_tabs > 0 {
-                        ui.label(egui::RichText::new(format!("+ {extra_tabs} outside Browse")).weak());
-                    }
-                    render_browse_sort_control(app, ui);
-                    if crate::app::ui::masonry_button(ui, "Open in Masonry", base_count > 0, 0.0, false, true).clicked() {
+                    if !crate::app::ui::uses_desktop_menu_bar(ctx)
+                        && crate::app::ui::masonry_button(
+                            ui,
+                            "Open in Masonry",
+                            base_count > 0,
+                            0.0,
+                            false,
+                            true,
+                        )
+                        .clicked()
+                    {
                         app.open_browse_masonry();
                     }
                 });
                 let mut entry_size = app.settings_manager.get().browse_entry_size;
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Entry size");
-                    if ui.add(crate::ui_theme::BorderedSlider::new(egui::Slider::new(&mut entry_size, 64.0..=240.0).show_value(false).step_by(8.0))).changed() {
-                        let _ = app.settings_manager.update(|settings| settings.browse_entry_size = entry_size);
+                    ui.weak("Size");
+                    if ui
+                        .add(crate::ui_theme::BorderedSlider::new(
+                            egui::Slider::new(&mut entry_size, 64.0..=240.0)
+                                .show_value(false)
+                                .step_by(8.0),
+                        ))
+                        .changed()
+                    {
+                        let _ = app
+                            .settings_manager
+                            .update(|settings| settings.browse_entry_size = entry_size);
                     }
-                    ui.label(if entry_size < COMPACT_ENTRY_SIZE_THRESHOLD { "Compact" } else if entry_size < 176.0 { "Medium" } else { "Large" });
+                    ui.label(if entry_size < COMPACT_ENTRY_SIZE_THRESHOLD {
+                        "Compact"
+                    } else if entry_size < 176.0 {
+                        "Medium"
+                    } else {
+                        "Large"
+                    });
                 });
 
                 // Sorting can change tile order in the header above, so refresh
                 // the presentation list after the sort control has run.
-                let (browse_items, current_grid_index) = browse_sidebar_items(app);
+                let (mut browse_items, mut current_grid_index) = browse_sidebar_items(app);
+
+                // Offered when at least one photo in the list has GPS.
+                let mut located = 0;
+                for item in &browse_items {
+                    if super::location::has_location(&item.entry, ctx) == Some(true) {
+                        located += 1;
+                    }
+                }
+                if located > 0 {
+                    let id = egui::Id::unique("browse_location_only");
+                    let mut only = ctx.data_mut(|data| data.get_temp::<bool>(id).unwrap_or(false));
+                    let label = format!("      Located ({located})");
+                    let response = ui
+                        .add(egui::Button::new(label).selected(only))
+                        .on_hover_text("Show only photos that have GPS data");
+                    let at = response.rect.left_center() + egui::vec2(13.0, 0.0);
+                    super::map::paint_map_icon(ui, at, ui.visuals().text_color());
+                    if response.clicked() {
+                        only = !only;
+                    }
+                    ctx.data_mut(|data| data.insert_temp(id, only));
+                    if only {
+                        let current = browse_items
+                            .get(current_grid_index)
+                            .map(|item| item.entry.get_id());
+                        browse_items.retain(|item| {
+                            super::location::has_location(&item.entry, ctx) == Some(true)
+                        });
+                        current_grid_index = browse_items
+                            .iter()
+                            .position(|item| Some(item.entry.get_id()) == current)
+                            .unwrap_or(usize::MAX);
+                    }
+                }
                 let active_workspace_tab_id = app.workspace.active_tab().map(|tab| tab.id);
-                let entries = browse_items.iter().map(|item| item.entry.clone()).collect::<Vec<_>>();
+                let entries = browse_items
+                    .iter()
+                    .map(|item| item.entry.clone())
+                    .collect::<Vec<_>>();
                 let available = ui.available_width();
-                let (columns, card_size) = fit_cards(available, app.settings_manager.get().browse_entry_size);
+                let (columns, card_size) =
+                    fit_cards(available, app.settings_manager.get().browse_entry_size);
                 let card_height = entry_card_height(card_size, entry_size);
 
                 let auto_scroll_current =
@@ -558,260 +664,105 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
                                         visible_indices.push(index);
                                         let name = entry_name(entry);
                                         match entry {
-                                        ImageEntry::File(path) => {
-                                            let absolute_path = super::storage::absolute_path(path);
-                                            let key = format!("file:{}", absolute_path.display());
+                                            ImageEntry::File(path) => {
+                                                let absolute_path =
+                                                    super::storage::absolute_path(path);
+                                                let key =
+                                                    format!("file:{}", absolute_path.display());
 
-                                            // Reuse the same thumbnail card renderer as the queue UI
-                                            // so image sizing, selection outlines, and filename fitting
-                                            // stay consistent between Browse and Queue.
-                                            let mut clicked = false;
-                                            let card_output = ui.allocate_ui_with_layout(
-                                                egui::vec2(card_size, card_height),
-                                                egui::Layout::centered_and_justified(
-                                                    egui::Direction::TopDown,
-                                                ),
-                                                |ui| {
-                                                    clicked = app.render_thumbnail_card(
-                                                        ui,
-                                                        path,
-                                                        &key,
-                                                        &name,
-                                                        is_current,
-                                                        card_size,
-                                                        entry_size,
-                                                        browse_index,
-                                                        0,
-                                                        tab_meta.map(|(tab_id, _)| tab_id),
-                                                        ctx,
-                                                    );
-                                                },
-                                            );
-                                            let close_clicked = if let Some((tab_id, has_popout)) = tab_meta {
-                                                paint_image_tab_controls(ui, card_output.response.rect, tab_id, has_popout)
-                                            } else {
-                                                false
-                                            };
-                                            if close_clicked {
-                                                close_tab_requested = tab_meta.map(|(tab_id, _)| tab_id);
-                                            }
-                                            clicked && !close_clicked
-                                        }
-                                        _ => {
-                                            let key = entry.get_id();
-                                            let label_h =
-                                                (card_size * 0.25).clamp(20.0, 32.0);
-                                            let thumb_h = (card_size - label_h).max(1.0);
-
-                                            let mut clicked = false;
-
-                                            // Allocate the whole card as a top-down vertical
-                                            // block: thumbnail on top, label directly below it.
-                                            let card_output = ui.allocate_ui_with_layout(
-                                                egui::vec2(card_size, card_size),
-                                                egui::Layout::top_down(egui::Align::Center),
-                                                |ui| {
-                                                    let (rect, response) =
-                                                        ui.allocate_exact_size(
-                                                            egui::vec2(card_size, thumb_h),
-                                                            egui::Sense::click(),
-                                                        );
-                                                    crate::app::ui::AppMenu::context_menu(&response, |ui| {
-                                                        if crate::app::ui::AppMenu::item(ui, "Open image").clicked() {
-                                                            if let Some((tab_id, _)) = tab_meta {
-                                                                app.request_activate_workspace_tab(tab_id, ctx);
-                                                            } else if let Some(browse_index) = browse_index {
-                                                                app.open_primary_viewer_at_index(ctx, browse_index);
-                                                            }
-                                                            ui.close();
-                                                        }
-                                                        if crate::app::ui::AppMenu::item(ui, "Open in New Tab").clicked() {
-                                                            app.open_entry_in_image_tab(entry.clone(), true, ctx);
-                                                            ui.close();
-                                                        }
-                                                        if crate::app::ui::AppMenu::item(ui, "Share…").clicked() {
-                                                            let entry_for_share = entry.clone();
-                                                            app.share_entry(&entry_for_share);
-                                                            ui.close();
-                                                        }
-                                                        if crate::app::ui::AppMenu::item(ui, "Copy entry name").clicked() {
-                                                            match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(name.clone())) {
-                                                                Ok(()) => app.queue_status = Some("Copied archive entry name.".into()),
-                                                                Err(error) => app.queue_status = Some(format!("Could not copy name: {error}")),
-                                                            }
-                                                            ui.close();
-                                                        }
-                                                        if crate::app::ui::AppMenu::item(ui, "Open containing archive").clicked() {
-                                                            let archive_path = match entry {
-                                                                ImageEntry::Zip(item) => &item.archive_path,
-                                                                ImageEntry::S7z(item) => &item.archive_path,
-                                                                ImageEntry::Rar(item) => &item.archive_path,
-                                                                ImageEntry::File(path) => path,
-                                                            };
-                                                            if let Err(error) = open::that(archive_path) {
-                                                                app.queue_status = Some(format!("Could not open archive: {error}"));
-                                                            }
-                                                            ui.close();
-                                                        }
-                                                        let visibility_path = entry.visibility_path();
-                                                        if matches!(
-                                                            entry,
-                                                            ImageEntry::Zip(_) | ImageEntry::S7z(_) | ImageEntry::Rar(_)
-                                                        ) {
-                                                            crate::app::tag_badges::menu_with_title(
-                                                                ui,
-                                                                "Hide this archive under",
-                                                                &[visibility_path.to_path_buf()],
-                                                            );
-                                                        } else {
-                                                            crate::app::tag_badges::menu(
-                                                                ui,
-                                                                &[visibility_path.to_path_buf()],
-                                                            );
-                                                        }
-                                                    });
-
-                                                    let target_thumbnail_size = crate::app::queues::thumbnail_request_size(rect, ctx);
-                                                    if ui.is_rect_visible(rect) {
-                                                        app.sidebar_visible_sources.insert(key.clone());
-                                                        let current_item = is_current;
-                                                        let priority = if current_item {
-                                                            crate::app::queues::SIDEBAR_CURRENT_PRIORITY
-                                                        } else if response.hovered() {
-                                                            crate::app::queues::SIDEBAR_HOVER_PRIORITY
-                                                        } else {
-                                                            crate::app::queues::SIDEBAR_VISIBLE_PRIORITY
-                                                        };
-                                                        app.request_visible_sidebar_archive_thumbnail(
-                                                            entry.clone(),
-                                                            key.clone(),
-                                                            target_thumbnail_size,
-                                                            priority,
+                                                // Reuse the same thumbnail card renderer as the queue UI
+                                                // so image sizing, selection outlines, and filename fitting
+                                                // stay consistent between Browse and Queue.
+                                                let mut clicked = false;
+                                                let card_output = ui.allocate_ui_with_layout(
+                                                    egui::vec2(card_size, card_height),
+                                                    egui::Layout::centered_and_justified(
+                                                        egui::Direction::TopDown,
+                                                    ),
+                                                    |ui| {
+                                                        clicked = app.render_thumbnail_card(
+                                                            ui,
+                                                            path,
+                                                            &key,
+                                                            &name,
+                                                            is_current,
+                                                            card_size,
+                                                            entry_size,
+                                                            browse_index,
+                                                            0,
+                                                            tab_meta.map(|(tab_id, _)| tab_id),
                                                             ctx,
                                                         );
-                                                    }
-                                                    if let Some(texture) = app.get_shared_thumbnail(&key, target_thumbnail_size) {
-                                                        let size = texture.resolution_vec2();
-                                                        if size.x > 0.0 && size.y > 0.0 {
-                                                            let draw = crate::app::queues::thumbnail_fit_rect(
-                                                                rect,
-                                                                size.x / size.y,
-                                                            );
-                                                            egui::Image::from_texture((texture.id(), draw.size()))
-                                                                .fit_to_exact_size(draw.size())
-                                                                .corner_radius(crate::ui_theme::widget_corner_radius(ui.ctx()))
-                                                                .paint_at(ui, draw);
-                                                        }
-                                                    } else {
-                                                        ui.painter().rect_filled(
-                                                            rect,
-                                                            crate::ui_theme::widget_corner_radius(ui.ctx()),
-                                                            ui.visuals()
-                                                                .widgets
-                                                                .noninteractive
-                                                                .bg_fill,
-                                                        );
-                                                        ui.painter().text(
-                                                            rect.center(),
-                                                            egui::Align2::CENTER_CENTER,
-                                                            if app.shared_thumbnail_failed(&key, target_thumbnail_size)
-                                                            {
-                                                                "No preview"
-                                                            } else {
-                                                                "Loading…"
-                                                            },
-                                                            egui::FontId::proportional(crate::ui_theme::scaled_text_size(ui.ctx(), 11.0)),
-                                                            ui.visuals().weak_text_color(),
-                                                        );
-                                                    }
-
-                                                    crate::app::tag_badges::paint_bar(
-                                                        ui.painter(),
-                                                        rect,
-                                                        entry.visibility_path(),
-                                                    );
-
-                                                    let label_selected = is_current;
-                                                    let label_position = ui.cursor().min;
-                                                    let label_rect = egui::Rect::from_min_size(
-                                                        label_position,
-                                                        egui::vec2(card_size, label_h),
-                                                    );
-                                                    let pointer_over_label = ctx.input(|input| {
-                                                        input.pointer.hover_pos().is_some_and(|pos| label_rect.contains(pos))
-                                                    });
-                                                    // Use a stable per-entry animation ID so the hover highlight
-                                                    // reverses smoothly when the pointer leaves either the image
-                                                    // or its filename label.
-                                                    let hover_t = ctx.animate_bool_with_time(
-                                                        egui::Id::unique(("archive-sidebar-hover", key.as_str())),
-                                                        response.hovered() || pointer_over_label,
-                                                        0.18,
-                                                    );
-                                                    let visuals = ui.visuals();
-                                                    let base_fill = if label_selected {
-                                                        visuals.selection.bg_fill
-                                                    } else {
-                                                        visuals.widgets.inactive.bg_fill
-                                                    };
-                                                    let hover_fill = if label_selected {
-                                                        visuals.selection.bg_fill
-                                                    } else {
-                                                        visuals.widgets.hovered.bg_fill
-                                                    };
-                                                    let label_fill = blend_sidebar_color(base_fill, hover_fill, hover_t);
-                                                    ui.painter().rect_filled(
-                                                        label_rect,
-                                                        crate::ui_theme::widget_corner_radius(ui.ctx()),
-                                                        label_fill,
-                                                    );
-                                                    let label_text_color =
-                                                        crate::ui_theme::contrast_foreground(label_fill);
-                                                    let label_font = egui::TextStyle::Button.resolve(ui.style());
-                                                    let label_text = super::ui::layout::middle_ellipsis_to_width(
-                                                        ui,
-                                                        &name,
-                                                        (card_size
-                                                            - ui.spacing().button_padding.x * 2.0
-                                                            - 4.0)
-                                                            .max(0.0),
-                                                        label_font,
-                                                    );
-                                                    let label = egui::RichText::new(label_text)
-                                                        .color(label_text_color);
-                                                    let text = ui.scope(|ui| {
-                                                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                                                        ui.add_sized(
-                                                            [card_size, label_h],
-                                                            egui::Button::selectable(label_selected, label).frame(false),
+                                                    },
+                                                );
+                                                let close_clicked =
+                                                    if let Some((tab_id, has_popout)) = tab_meta {
+                                                        paint_image_tab_controls(
+                                                            ui,
+                                                            card_output.response.rect,
+                                                            tab_id,
+                                                            has_popout,
                                                         )
-                                                    }).inner;
-
-                                                    clicked = response.clicked()
-                                                        || text.on_hover_text(&name).clicked();
-                                                },
-                                            );
-                                            let close_clicked = if let Some((tab_id, has_popout)) = tab_meta {
-                                                paint_image_tab_controls(ui, card_output.response.rect, tab_id, has_popout)
-                                            } else {
-                                                false
-                                            };
-                                            if close_clicked {
-                                                close_tab_requested = tab_meta.map(|(tab_id, _)| tab_id);
+                                                    } else {
+                                                        false
+                                                    };
+                                                if close_clicked {
+                                                    close_tab_requested =
+                                                        tab_meta.map(|(tab_id, _)| tab_id);
+                                                }
+                                                clicked && !close_clicked
                                             }
-
-                                            clicked && !close_clicked
+                                            _ => {
+                                                let mut clicked = false;
+                                                let card_output = ui.allocate_ui_with_layout(
+                                                    egui::vec2(card_size, card_height),
+                                                    egui::Layout::centered_and_justified(
+                                                        egui::Direction::TopDown,
+                                                    ),
+                                                    |ui| {
+                                                        clicked = app.render_archive_card(
+                                                            ui,
+                                                            entry,
+                                                            &name,
+                                                            is_current,
+                                                            card_size,
+                                                            entry_size,
+                                                            browse_index,
+                                                            tab_meta.map(|(tab_id, _)| tab_id),
+                                                            ctx,
+                                                        );
+                                                    },
+                                                );
+                                                let close_clicked =
+                                                    if let Some((tab_id, has_popout)) = tab_meta {
+                                                        paint_image_tab_controls(
+                                                            ui,
+                                                            card_output.response.rect,
+                                                            tab_id,
+                                                            has_popout,
+                                                        )
+                                                    } else {
+                                                        false
+                                                    };
+                                                if close_clicked {
+                                                    close_tab_requested =
+                                                        tab_meta.map(|(tab_id, _)| tab_id);
+                                                }
+                                                clicked && !close_clicked
+                                            }
                                         }
-                                    }
                                     };
 
                                     if clicked && close_tab_requested.is_none() {
-                                        let should_activate = browse_items.get(index).is_some_and(|item| {
-                                            match item.image_tab {
-                                                Some((tab_id, _)) => active_workspace_tab_id != Some(tab_id),
+                                        let should_activate =
+                                            browse_items.get(index).is_some_and(|item| match item
+                                                .image_tab
+                                            {
+                                                Some((tab_id, _)) => {
+                                                    active_workspace_tab_id != Some(tab_id)
+                                                }
                                                 None => !is_current,
-                                            }
-                                        });
+                                            });
                                         if should_activate {
                                             // The shared navigation method owns unsaved-edit
                                             // validation and per-image transitions. A tile
@@ -833,7 +784,8 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
                             });
                     });
                 let scroll_offset = scroll_output.state.unclamped_offset().y;
-                let scroll_delta_y = app.sidebar_last_scroll_offset
+                let scroll_delta_y = app
+                    .sidebar_last_scroll_offset
                     .map(|previous| scroll_offset - previous)
                     .unwrap_or(0.0);
                 app.sidebar_last_scroll_offset = Some(scroll_offset);
@@ -869,8 +821,9 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
                         egui::Pos2::ZERO,
                         egui::vec2(prefetch_side, prefetch_side),
                     );
-                    let prefetch_size = crate::app::queues::thumbnail_request_size(prefetch_rect, ctx)
-                        .min(crate::app::queues::SIDEBAR_PLACEHOLDER_SIZE);
+                    let prefetch_size =
+                        crate::app::queues::thumbnail_request_size(prefetch_rect, ctx)
+                            .min(crate::app::queues::SIDEBAR_PLACEHOLDER_SIZE);
 
                     for row in prefetch_rows {
                         if row >= first_row && row <= last_row {
@@ -907,7 +860,6 @@ pub fn render_left_sidebar(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::C
                 }
 
                 app.sidebar_last_current_index = Some(selected.unwrap_or(current_grid_index));
-
             }
         });
 
@@ -1140,44 +1092,9 @@ pub fn render_rename_dialog(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 }
                 if new_path != path {
-                    match std::fs::rename(&path, &new_path) {
-                        Ok(()) => {
-                            for entry in &mut app.image_entries {
-                                if let ImageEntry::File(p) = entry
-                                    && *p == path
-                                {
-                                    *p = new_path.clone();
-                                }
-                            }
-                            for p in &mut app.queue_paths {
-                                if *p == path {
-                                    *p = new_path.clone();
-                                }
-                            }
-                            for p in &mut app.favorite_paths {
-                                if *p == path {
-                                    *p = new_path.clone();
-                                }
-                            }
-                            app.save_favorites_for_ui();
-                            app.current_image_path = Some(new_path.clone());
-                            app.update_current_image_path();
-                            if let Some(metadata) = &mut app.file_metadata
-                                && metadata.source.as_deref() == Some(&*path.to_string_lossy())
-                            {
-                                metadata.source = Some(new_path.to_string_lossy().into_owned());
-                                metadata.name = new_path
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned());
-                            }
-                            app.sidebar_thumbnails.clear();
-                            app.sidebar_thumbnail_attempted.clear();
-                            app.sidebar_thumbnail_failed.clear();
-                            app.image_cache.clear();
-                            app.preloading_indices.clear();
-                            app.cancel_all_preload_tasks();
-                            app.preload_generation = app.preload_generation.wrapping_add(1);
-                            app.preloading_indices.clear();
+                    match crate::app::workspace::rename_all(&[(path.clone(), new_path.clone())]) {
+                        Ok(renames) => {
+                            app.apply_renames(&renames);
                             app.queue_status = Some(format!(
                                 "Renamed file to {}.",
                                 new_path.file_name().unwrap_or_default().to_string_lossy()

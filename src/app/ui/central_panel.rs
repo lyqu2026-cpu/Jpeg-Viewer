@@ -398,6 +398,19 @@ impl ViewerApp {
             .intersect(self.central_panel_rect);
             let image_viewport_rect =
                 fitted_image_viewport_rect(available_rect, ctx, &settings, self.zoom);
+            let reserve = self.navigation_overlay_reserve(ctx);
+            // Refit a fitted image when its room changes without a window resize:
+            // the sidebar opening, or controls appearing once folder indexing
+            // finds more images to navigate to.
+            let room_id = egui::Id::unique("main_view_fit_room");
+            let room = (available_rect.size(), reserve);
+            let previous = ctx.data(|data| data.get_temp::<(egui::Vec2, [f32; 4])>(room_id));
+            if previous.is_some_and(|previous| previous != room) && !self.b_zoom_used {
+                self.b_fit_to_window = true;
+            }
+            ctx.data_mut(|data| data.insert_temp(room_id, room));
+            let image_fit_rect = overlay_clear_rect(available_rect, image_viewport_rect, reserve);
+            ctx.data_mut(|data| data.insert_temp(image_fit_rect_id(), image_fit_rect));
             // Theme padding and user adjustments must not extend the image
             // layer above the content viewport, especially over workspace tabs.
             let image_clip_rect = image_viewport_rect
@@ -550,14 +563,26 @@ impl ViewerApp {
                 // Update fit-to-window if needed for virtual texture
                 if self.b_fit_to_window {
                     if self.pending_fit_animation {
-                        let (target_zoom, target_pan, _) =
-                            self.fitted_view_transform(texture_size, image_viewport_rect.size());
+                        let (target_zoom, target_pan, _) = self.fitted_view_transform_in(
+                            texture_size,
+                            image_viewport_rect,
+                            image_fit_rect,
+                        );
                         self.start_view_transform_animation(target_zoom, target_pan);
                         self.pending_fit_animation = false;
                     } else {
-                        self.calculate_fit_zoom(texture_size, image_viewport_rect.size());
+                        self.calculate_fit_zoom(texture_size, image_viewport_rect, image_fit_rect);
                     }
                     self.b_fit_to_window = false;
+                    // Padding differs between 1:1 and scaled images, so fit once more
+                    // when the new zoom picks a different rectangle.
+                    if self.view_transform_animation.is_none()
+                        && fitted_image_viewport_rect(available_rect, ctx, &settings, self.zoom)
+                            != image_viewport_rect
+                    {
+                        self.b_fit_to_window = true;
+                        ctx.request_repaint();
+                    }
                 }
                 if self.view_transform_animation.is_none() {
                     self.clamp_pan_to_viewport(image_viewport_rect, texture_size);
@@ -677,14 +702,26 @@ impl ViewerApp {
             }
             if self.b_fit_to_window {
                 if self.pending_fit_animation {
-                    let (target_zoom, target_pan, _) =
-                        self.fitted_view_transform(texture_size, image_viewport_rect.size());
+                    let (target_zoom, target_pan, _) = self.fitted_view_transform_in(
+                        texture_size,
+                        image_viewport_rect,
+                        image_fit_rect,
+                    );
                     self.start_view_transform_animation(target_zoom, target_pan);
                     self.pending_fit_animation = false;
                 } else {
-                    self.calculate_fit_zoom(texture_size, image_viewport_rect.size());
+                    self.calculate_fit_zoom(texture_size, image_viewport_rect, image_fit_rect);
                 }
                 self.b_fit_to_window = false;
+                // Padding differs between 1:1 and scaled images, so fit once more
+                // when the new zoom picks a different rectangle.
+                if self.view_transform_animation.is_none()
+                    && fitted_image_viewport_rect(available_rect, ctx, &settings, self.zoom)
+                        != image_viewport_rect
+                {
+                    self.b_fit_to_window = true;
+                    ctx.request_repaint();
+                }
             }
             let crop_selection_owns_view = self.show_edit_menu
                 && self.crop_tool_active
@@ -764,11 +801,11 @@ impl ViewerApp {
                     if elapsed < duration {
                         let t = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
                         let old_size = previous.resolution_vec2();
-                        let old_scale = (image_viewport_rect.width() / old_size.x.max(1.0))
-                            .min(image_viewport_rect.height() / old_size.y.max(1.0));
+                        let old_scale = (image_fit_rect.width() / old_size.x.max(1.0))
+                            .min(image_fit_rect.height() / old_size.y.max(1.0));
                         let old_rect = self.slideshow_previous_rect.unwrap_or_else(|| {
                             egui::Rect::from_center_size(
-                                image_viewport_rect.center(),
+                                image_fit_rect.center(),
                                 old_size * old_scale,
                             )
                         });
@@ -813,13 +850,10 @@ impl ViewerApp {
                 if elapsed < duration {
                     let t = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
                     let old_size = previous.resolution_vec2();
-                    let old_scale = (image_viewport_rect.width() / old_size.x.max(1.0))
-                        .min(image_viewport_rect.height() / old_size.y.max(1.0));
+                    let old_scale = (image_fit_rect.width() / old_size.x.max(1.0))
+                        .min(image_fit_rect.height() / old_size.y.max(1.0));
                     let old_rect = self.main_view_previous_rect.unwrap_or_else(|| {
-                        egui::Rect::from_center_size(
-                            image_viewport_rect.center(),
-                            old_size * old_scale,
-                        )
+                        egui::Rect::from_center_size(image_fit_rect.center(), old_size * old_scale)
                     });
                     transition_frame = Some((
                         previous,
@@ -1284,6 +1318,29 @@ fn paint_checkerboard(
     }
 }
 
+/// Where the main view last placed fitted images, for input handling.
+pub(crate) fn image_fit_rect_id() -> egui::Id {
+    egui::Id::unique("main_view_image_fit_rect")
+}
+
+/// Shrink `viewport` so it stays `reserve` points (top, right, bottom, left)
+/// away from the edges of `available`. Padding that already covers the reserve
+/// is not doubled.
+fn overlay_clear_rect(
+    available: egui::Rect,
+    viewport: egui::Rect,
+    [top, right, bottom, left]: [f32; 4],
+) -> egui::Rect {
+    // Very small views keep at least half of each dimension for the image.
+    let limit = available.size().max(egui::Vec2::ZERO) * 0.25;
+    let mut rect = viewport;
+    rect.min.x = rect.min.x.max(available.left() + left.min(limit.x));
+    rect.max.x = rect.max.x.min(available.right() - right.min(limit.x));
+    rect.min.y = rect.min.y.max(available.top() + top.min(limit.y));
+    rect.max.y = rect.max.y.min(available.bottom() - bottom.min(limit.y));
+    rect
+}
+
 /// Apply the user's image-edge padding independently of the floating navigation
 /// controls. The toolbar is a foreground overlay, so the image viewport must not
 /// grow or shrink when switching between fit and manual zoom.
@@ -1329,4 +1386,34 @@ fn fitted_image_viewport_rect(
             available.bottom() - padding[2],
         ),
     )
+}
+
+#[cfg(test)]
+mod overlay_clear_rect_tests {
+    use super::*;
+
+    fn rect(top: f32, bottom: f32) -> egui::Rect {
+        egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(800.0, bottom))
+    }
+
+    #[test]
+    fn reserve_includes_existing_padding_instead_of_adding_to_it() {
+        let fit = overlay_clear_rect(rect(30.0, 630.0), rect(38.0, 622.0), [0.0, 0.0, 60.0, 0.0]);
+        assert_eq!(fit, rect(38.0, 570.0));
+        let fit = overlay_clear_rect(rect(30.0, 630.0), rect(38.0, 622.0), [60.0, 0.0, 0.0, 0.0]);
+        assert_eq!(fit, rect(90.0, 622.0));
+    }
+
+    #[test]
+    fn side_buttons_get_room_on_both_sides() {
+        let fit = overlay_clear_rect(rect(0.0, 600.0), rect(0.0, 600.0), [0.0, 32.0, 0.0, 32.0]);
+        assert_eq!(fit.x_range(), egui::Rangef::new(32.0, 768.0));
+        assert_eq!(fit.y_range(), egui::Rangef::new(0.0, 600.0));
+    }
+
+    #[test]
+    fn short_views_keep_room_for_the_image() {
+        let fit = overlay_clear_rect(rect(0.0, 100.0), rect(0.0, 100.0), [0.0, 0.0, 60.0, 0.0]);
+        assert_eq!(fit, rect(0.0, 75.0));
+    }
 }

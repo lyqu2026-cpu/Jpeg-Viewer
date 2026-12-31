@@ -6,10 +6,12 @@ mod title_bar;
 mod toolbar;
 mod visibility;
 
-pub use toolbar::toolbar_frame; // used by hamburger_ui
+pub(crate) use toolbar::apply_toolbar_foreground; // used by hamburger_ui
+pub use toolbar::toolbar_frame;
 pub use visibility::update_overlay_visibility; // used by hardcoded_input
 // render_overlay_ui is defined below and is already public.
 
+use crate::app::constants::BTN_GSIZE;
 use crate::app::types::ViewerApp;
 use eframe::egui;
 
@@ -42,8 +44,8 @@ pub fn render_overlay_ui(app: &mut ViewerApp, ctx: &egui::Context) {
         app.hamburger_menu_open = false;
     }
     // The edge drawer is a fallback for layouts where the custom title bar does
-    // not already host the sidebar toggle; native-titlebar and fullscreen modes
-    // continue to use the overlay handle.
+    // not host the sidebar toggle. Fullscreen places it beside the hamburger when
+    // that menu is available, retaining the edge handle only on menu-less surfaces.
     let placement = crate::ui_theme::resolve_main_ui_placement(
         &app.settings_manager.get().main_ui_placement_preference,
         ctx,
@@ -80,22 +82,6 @@ pub fn render_overlay_ui(app: &mut ViewerApp, ctx: &egui::Context) {
         }
         render_window_edge_resize_handles(app, ctx);
         return;
-    }
-
-    // The titlebar owns the sidebar toggle both when navigation is integrated
-    // there and when a theme places its desktop menu in that same row (COSMIC,
-    // GNOME, and similar layouts). Keep the edge drawer only for native-titlebar
-    // windows or fullscreen, where the custom titlebar is absent.
-    let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
-    let titlebar_hosts_sidebar = !native_window_titlebar
-        && !fullscreen
-        && (custom_titlebar || crate::app::ui::desktop_menu_bar_in_custom_titlebar(app, ctx));
-    if should_render_sidebar_drawer_button(
-        native_window_titlebar,
-        fullscreen,
-        titlebar_hosts_sidebar,
-    ) {
-        render_sidebar_drawer_button(app, ctx);
     }
 
     let is_fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
@@ -141,11 +127,14 @@ pub fn render_overlay_ui(app: &mut ViewerApp, ctx: &egui::Context) {
     let toolbar_left = central_left + MENU_OFFSET;
     let toolbar_width = (central_width - MENU_OFFSET * 2.0).max(0.0);
     let hide_image_navigation = app.active_workspace_hides_image_navigation();
+    if !hide_image_navigation {
+        crate::app::edge_button::show_image_navigation(app, ctx);
+    }
 
     if hide_image_navigation {
-        // Masonry, Compare and Home own the central view and do not show
-        // image-navigation overlays. Native-titlebar navigation is rendered separately.
-        if crate::app::ui::uses_native_titlebar(app.settings_manager.get())
+        if has_workspace_header(app) {
+            // Drawn by render_workspace_header, inside the layout.
+        } else if crate::app::ui::uses_native_titlebar(app.settings_manager.get())
             && !is_fullscreen
             && !desktop_menu_bar
         {
@@ -155,7 +144,6 @@ pub fn render_overlay_ui(app: &mut ViewerApp, ctx: &egui::Context) {
                 egui::pos2(central_left + MENU_OFFSET, menu_offset_y),
             );
         } else if !custom_titlebar
-            && !is_fullscreen
             && !desktop_menu_bar
             && !app.workspace_tab_strip_hosts_hamburger(ctx)
         {
@@ -321,8 +309,13 @@ fn should_render_sidebar_drawer_button(
     native_window_titlebar: bool,
     fullscreen: bool,
     custom_titlebar_has_sidebar: bool,
+    fullscreen_has_navigation_menu: bool,
 ) -> bool {
-    native_window_titlebar || fullscreen || !custom_titlebar_has_sidebar
+    if fullscreen {
+        !fullscreen_has_navigation_menu
+    } else {
+        native_window_titlebar || !custom_titlebar_has_sidebar
+    }
 }
 
 /// Navigation actions for non-image surfaces. Keep the hamburger and Masonry
@@ -343,21 +336,23 @@ fn render_main_surface_navigation_controls(
     let unframed_custom_titlebar =
         !crate::app::ui::uses_native_titlebar(app.settings_manager.get());
 
+    let sidebar = toolbar_needs_sidebar_toggle(app, ctx);
     egui::Area::new(egui::Id::unique("main_surface_navigation_controls"))
         .order(egui::Order::Foreground)
         .fixed_pos(position)
         .constrain_to(crate::app::ui::main_window_surface_rect(ctx))
         .show(ctx, |ui| {
             if unframed_custom_titlebar {
-                render_main_surface_navigation_row(app, ui);
+                render_main_surface_navigation_row(app, ui, sidebar);
             } else {
-                toolbar::toolbar_frame_mode(ctx, true)
-                    .show(ui, |ui| render_main_surface_navigation_row(app, ui));
+                toolbar::toolbar_frame_mode(ctx, true).show(ui, |ui| {
+                    render_main_surface_navigation_row(app, ui, sidebar)
+                });
             }
         });
 }
 
-fn render_main_surface_navigation_row(app: &mut ViewerApp, ui: &mut egui::Ui) {
+fn render_main_surface_navigation_row(app: &mut ViewerApp, ui: &mut egui::Ui, sidebar: bool) {
     let base_foreground = ui.visuals().text_color();
     let accent = crate::ui_theme::main_accent_color(ui.ctx());
     let hover_mix = crate::ui_theme::active_theme_paint_tokens(ui.ctx())
@@ -365,11 +360,15 @@ fn render_main_surface_navigation_row(app: &mut ViewerApp, ui: &mut egui::Ui) {
         .unwrap_or(0.38);
     crate::ui_theme::apply_accent_foreground_hover(ui, base_foreground, accent, hover_mix);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if sidebar {
+            render_header_sidebar_toggle(app, ui);
+        }
         app.render_hamburger_ui(ui);
         if app.masonry_toggle_available() {
             let active =
                 app.workspace.active_kind() == crate::app::workspace::WorkspaceTabKind::Masonry;
-            let toggle = crate::app::ui::masonry_toggle_button(ui, active, true, 30.0)
+            let toggle = crate::app::ui::masonry_toggle_button(ui, active, true, BTN_GSIZE)
                 .on_hover_text(if active {
                     "Return to Viewer"
                 } else {
@@ -382,85 +381,110 @@ fn render_main_surface_navigation_row(app: &mut ViewerApp, ui: &mut egui::Ui) {
     });
 }
 
-fn render_sidebar_drawer_button(app: &mut ViewerApp, ctx: &egui::Context) {
-    const DRAWER_WIDTH: f32 = 26.0;
-    const DRAWER_HEIGHT: f32 = 48.0;
+/// Masonry and Compare fill the central view with things to click, so their
+/// controls take a row of their own instead of floating over that content.
+fn has_workspace_header(app: &ViewerApp) -> bool {
+    app.workspace.active_kind().is_collection_surface()
+}
 
-    let sidebar_open = app.settings_manager.get().show_file_sidebar;
-    let surface_rect = crate::app::ui::main_window_surface_rect(ctx);
-    let viewport_size = surface_rect.size();
-    // Closed: flush with the main surface edge. Open: flush with the inner/right edge of
-    // the left sidebar so the same affordance closes the drawer.
-    let x = if sidebar_open {
-        (app.sidebar_actual_width - DRAWER_WIDTH).max(0.0)
-    } else {
-        0.0
-    };
-    let y = (viewport_size.y * 0.25 - DRAWER_HEIGHT * 0.5).max(0.0);
+/// Menu and sidebar controls of Masonry and Compare. They are part of the
+/// layout, so they never cover content and neither fullscreen nor navigation
+/// auto-hide removes them. Returns which of the two still need a place: those
+/// hosted by the title bar, menu bar or tab strip are left out.
+fn workspace_controls_needed(app: &ViewerApp, ctx: &egui::Context) -> (bool, bool) {
+    let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+    let native = crate::app::ui::uses_native_titlebar(app.settings_manager.get());
+    let desktop_menu_bar = crate::app::ui::uses_desktop_menu_bar(ctx);
+    let custom_titlebar = !native
+        && !fullscreen
+        && crate::ui_theme::custom_titlebar_navigation_enabled(app.settings_manager.get(), ctx);
+    let strip_has_menu = app.workspace_tab_strip_hosts_hamburger(ctx);
+    let titlebar_has_sidebar = !native
+        && !fullscreen
+        && (custom_titlebar || crate::app::ui::desktop_menu_bar_in_custom_titlebar(app, ctx));
 
-    egui::Area::new(egui::Id::unique("sidebar_drawer_handle"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(surface_rect.min + egui::vec2(x, y))
-        .constrain_to(surface_rect)
-        .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(DRAWER_WIDTH, DRAWER_HEIGHT),
-                egui::Sense::click(),
-            );
-            let visuals = ui.visuals().clone();
-            let tokens = crate::ui_theme::active_theme_paint_tokens(ctx);
-            let fill = tokens
-                .as_ref()
-                .map(|tokens| match tokens.sidebar_background {
-                    crate::ui_theme::external::ThemeSidebarBackground::Panel => {
-                        tokens.palette_panel
-                    }
-                    crate::ui_theme::external::ThemeSidebarBackground::MainView => {
-                        let settings = app.settings_manager.get();
-                        crate::ui_theme::main_view_surface_color(
-                            ctx,
-                            &settings.main_view_background,
-                            settings.main_view_background_opacity,
-                        )
-                    }
-                })
-                .unwrap_or(visuals.panel_fill);
-            let radius = crate::ui_theme::square_corner_radius(ui.ctx());
-            ui.painter().rect_filled(rect, radius, fill);
-            let border_style = tokens
-                .as_ref()
-                .map(|tokens| tokens.widget_border_style)
-                .unwrap_or(crate::ui_theme::ThemeBorderStyle::Solid);
-            match border_style {
-                crate::ui_theme::ThemeBorderStyle::None => {}
-                crate::ui_theme::ThemeBorderStyle::Beveled
-                    if tokens.as_ref().is_some_and(|tokens| tokens.bevel.is_some()) =>
-                {
-                    crate::ui_theme::paint_theme_bevel(ui, rect, sidebar_open);
+    let navigation = !desktop_menu_bar && !custom_titlebar && !strip_has_menu;
+    let sidebar = !desktop_menu_bar
+        && should_render_sidebar_drawer_button(
+            native,
+            fullscreen,
+            titlebar_has_sidebar,
+            strip_has_menu,
+        );
+    (navigation, sidebar)
+}
+
+/// Masonry's header row, above the grid.
+pub fn render_masonry_header(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let (navigation, sidebar) = workspace_controls_needed(app, ctx);
+    if !navigation && !sidebar {
+        return;
+    }
+
+    egui::Frame::new()
+        // Lines the group up with the tiles under it.
+        .inner_margin(egui::Margin {
+            left: 16,
+            right: 16,
+            top: 6,
+            bottom: 4,
+        })
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if navigation {
+                    render_main_surface_navigation_row(app, ui, sidebar);
+                } else {
+                    render_header_sidebar_toggle(app, ui);
                 }
-                crate::ui_theme::ThemeBorderStyle::Beveled
-                | crate::ui_theme::ThemeBorderStyle::Solid => {
-                    ui.painter().rect_stroke(
-                        rect,
-                        radius,
-                        egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-            }
-            crate::app::ui::helpers::paint_sidebar_drawer_icon(ui, rect, !sidebar_open);
-            let response = response.on_hover_text(if sidebar_open {
-                "Hide sidebar (F3)"
-            } else {
-                "Show sidebar (F3)"
             });
-            if response.clicked() {
-                let _ = app.settings_manager.update(|settings| {
-                    settings.show_file_sidebar = !sidebar_open;
-                });
-                ctx.request_repaint();
-            }
         });
+}
+
+/// Compare already has a toolbar, so its controls lead that row. Its own
+/// Masonry button makes the Masonry toggle unnecessary.
+pub fn render_compare_header_controls(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let (navigation, sidebar) = workspace_controls_needed(app, ctx);
+    if sidebar {
+        render_header_sidebar_toggle(app, ui);
+    }
+    if navigation {
+        app.render_hamburger_ui(ui);
+    }
+    if navigation || sidebar {
+        ui.separator();
+    }
+}
+
+/// Whether an in-view toolbar has to offer the sidebar toggle, because no menu
+/// bar, title bar or tab strip already does.
+fn toolbar_needs_sidebar_toggle(app: &ViewerApp, ctx: &egui::Context) -> bool {
+    let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+    let titlebar_has_sidebar = !fullscreen
+        && !crate::app::ui::uses_native_titlebar(app.settings_manager.get())
+        && crate::ui_theme::custom_titlebar_navigation_enabled(app.settings_manager.get(), ctx);
+    !crate::app::ui::uses_desktop_menu_bar(ctx)
+        && !titlebar_has_sidebar
+        && !app.workspace_tab_strip_hosts_hamburger(ctx)
+}
+
+/// The sidebar toggle, shaped like the menu button it precedes.
+fn render_header_sidebar_toggle(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let open = app.settings_manager.get().show_file_sidebar;
+    let response = ui.add(egui::Button::new("").min_size(egui::vec2(BTN_GSIZE * 1.4, BTN_GSIZE)));
+    let icon = egui::Rect::from_center_size(response.rect.center(), egui::Vec2::splat(BTN_GSIZE));
+    crate::app::ui::helpers::paint_sidebar_drawer_icon(ui, icon, !open);
+    let response = response.on_hover_text(if open {
+        "Hide sidebar (F3)"
+    } else {
+        "Show sidebar (F3)"
+    });
+    if response.clicked() {
+        let _ = app.settings_manager.update(|settings| {
+            settings.show_file_sidebar = !open;
+        });
+        ui.ctx().request_repaint();
+    }
 }
 
 fn render_hamburger_menu(app: &mut ViewerApp, ctx: &egui::Context, placement: &str) {
@@ -509,11 +533,11 @@ fn get_menu_offset_y(app: &ViewerApp, ctx: &egui::Context) -> f32 {
         let base = if crate::app::ui::uses_desktop_menu_bar(ctx) {
             // Use the sum of the actually rendered top rows; inline menu/titlebar
             // mode is counted only once by desktop_menu_bar_height().
-            crate::app::ui::desktop_menu_bar_height(ctx) + 2.0
+            crate::app::ui::desktop_menu_bar_height(ctx) + MENU_OFFSET
         } else if crate::app::ui::uses_native_titlebar(&app.settings_manager.settings) {
             MENU_OFFSET
         } else {
-            crate::app::ui::custom_titlebar_height(ctx) + (MENU_OFFSET / 2.0)
+            crate::app::ui::custom_titlebar_height(ctx) + MENU_OFFSET
         };
         base + (if app.workspace_tab_strip_visible(ctx) {
             44.0
@@ -551,18 +575,41 @@ mod sidebar_drawer_visibility_tests {
 
     #[test]
     fn custom_titlebar_owns_the_drawer_in_windowed_mode() {
-        assert!(!should_render_sidebar_drawer_button(false, false, true));
+        assert!(!should_render_sidebar_drawer_button(
+            false, false, true, false
+        ));
     }
 
     #[test]
-    fn fullscreen_keeps_the_drawer_when_custom_titlebar_is_absent() {
-        assert!(should_render_sidebar_drawer_button(false, true, false));
-        assert!(should_render_sidebar_drawer_button(false, true, true));
+    fn fullscreen_moves_the_drawer_before_the_hamburger() {
+        assert!(!should_render_sidebar_drawer_button(
+            false, true, false, true
+        ));
+        assert!(!should_render_sidebar_drawer_button(
+            false, true, true, true
+        ));
+        assert!(!should_render_sidebar_drawer_button(
+            true, true, false, true
+        ));
+    }
+
+    #[test]
+    fn fullscreen_keeps_the_edge_handle_when_no_menu_is_available() {
+        assert!(should_render_sidebar_drawer_button(
+            false, true, false, false
+        ));
+        assert!(should_render_sidebar_drawer_button(
+            false, true, true, false
+        ));
     }
 
     #[test]
     fn native_titlebar_and_unhosted_custom_titlebar_keep_the_drawer() {
-        assert!(should_render_sidebar_drawer_button(true, false, false));
-        assert!(should_render_sidebar_drawer_button(false, false, false));
+        assert!(should_render_sidebar_drawer_button(
+            true, false, false, false
+        ));
+        assert!(should_render_sidebar_drawer_button(
+            false, false, false, false
+        ));
     }
 }

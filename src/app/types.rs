@@ -560,7 +560,6 @@ pub struct ViewerApp {
     /// Saved queue-root path and duplicate occurrence for each flattened entry.
     /// Used to recover the right queue position after visibility changes.
     pub(crate) queue_entry_roots: Vec<(PathBuf, usize)>,
-    pub queue_repeat: bool,
     pub queue_root: Option<PathBuf>,
     pub queue_status: Option<String>,
     pub queue_previous_entries: Option<Vec<ImageEntry>>,
@@ -620,6 +619,8 @@ pub struct ViewerApp {
     /// Source keys currently intersecting the active Masonry viewport. Completed
     /// Masonry-only results outside this set are discarded instead of cached.
     pub masonry_visible_sources: HashSet<String>,
+    /// Sources requested ahead of scrolling, outside the Masonry viewport.
+    pub masonry_prefetch_sources: HashSet<String>,
     /// Shared source-dimension cache, populated by Masonry and completed
     /// sidebar thumbnail pipelines. The attempted set also remembers failures.
     pub masonry_dimension_attempted: HashSet<String>,
@@ -996,7 +997,6 @@ impl ViewerApp {
             rename_dialog: None,
             queue_mode: false,
             queue_entry_roots: Vec::new(),
-            queue_repeat: true,
             queue_root: None,
             queue_status: None,
             queue_previous_entries: None,
@@ -1024,6 +1024,7 @@ impl ViewerApp {
             sidebar_prefetch_sources: HashSet::new(),
             sidebar_last_scroll_offset: None,
             masonry_visible_sources: HashSet::new(),
+            masonry_prefetch_sources: HashSet::new(),
             masonry_dimension_attempted: HashSet::new(),
             masonry_dimension_pending: HashSet::new(),
             masonry_dimension_results: HashMap::new(),
@@ -1126,7 +1127,8 @@ impl ViewerApp {
         match self.workspace.active_kind() {
             super::workspace::WorkspaceTabKind::Masonry
             | super::workspace::WorkspaceTabKind::Compare
-            | super::workspace::WorkspaceTabKind::Welcome => {
+            | super::workspace::WorkspaceTabKind::Welcome
+            | super::workspace::WorkspaceTabKind::Map => {
                 let workspace_name = self.workspace.active_tab_title().unwrap_or("Workspace");
                 return format!("{workspace_name} — JPEG Viewer");
             }

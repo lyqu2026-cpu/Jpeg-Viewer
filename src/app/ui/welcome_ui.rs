@@ -1,4 +1,4 @@
-//! Firefox-style Home surface.
+//! Home surface for recent files and workspace shortcuts.
 use crate::app::constants::{
     BTN_HOME_SHORTCUT_HEIGHT_MULTIPLIER, BTN_HOME_SHORTCUT_WIDTH_MULTIPLIER,
 };
@@ -163,6 +163,8 @@ impl ViewerApp {
             .ceil()
             .max(1.0)
             .min(u32::MAX as f32) as u32;
+        // Round up to 128 px steps so resizing doesn't create a file per size.
+        let target_thumbnail_size = target_thumbnail_size.div_ceil(128).saturating_mul(128);
         let mut action: Option<WelcomeAction> = None;
 
         // The Home layout contains a wide hero and six-column card grids.
@@ -986,11 +988,7 @@ fn render_new_tab_card(
     let card_corner_radius = crate::ui_theme::widget_corner_radius(ui.ctx());
     painter.rect_filled(rect, card_corner_radius, card_fill);
     let card_text_color = crate::ui_theme::contrast_foreground(card_fill);
-    let card_weak_text_color = if crate::ui_theme::contrast_prefers_light_text(card_fill) {
-        egui::Color32::from_rgb(220, 225, 232)
-    } else {
-        egui::Color32::from_rgb(78, 82, 88)
-    };
+    let card_weak_text_color = card_text_color.gamma_multiply(0.75);
 
     let preview_rect = egui::Rect::from_min_size(
         rect.min + egui::vec2(4.0, 4.0),

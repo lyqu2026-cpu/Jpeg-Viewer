@@ -1,6 +1,7 @@
 //! Masonry folder groups, entry cards, context menus, and pointer interaction.
 
 use super::helpers::*;
+use super::masonry_prefetch::thumbnail_bytes;
 use super::*;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ impl crate::app::types::ViewerApp {
         preferred_tile_width: f32,
         layout_group_key: &str,
         visible_sources: &mut HashSet<String>,
+        neighbours: &mut super::masonry_prefetch::Neighbours,
         ctx: &egui::Context,
         action: &mut Option<MasonryAction>,
     ) {
@@ -188,6 +190,34 @@ impl crate::app::types::ViewerApp {
         // ordering across columns.
         visible_indices.sort_unstable();
 
+        // Tiles within one screen below and above the viewport.
+        let screen = clip_rect.height();
+        for column in column_indices.iter() {
+            let first = column
+                .partition_point(|index| local_tile_rects[*index].bottom() < viewport_top - screen);
+            let end = column.partition_point(|index| {
+                local_tile_rects[*index].top() <= viewport_bottom + screen
+            });
+            for index in &column[first..end] {
+                let rect = local_tile_rects[*index];
+                let (below, distance) = if rect.top() > viewport_bottom {
+                    (true, rect.top() - viewport_bottom)
+                } else if rect.bottom() < viewport_top {
+                    (false, viewport_top - rect.bottom())
+                } else {
+                    continue;
+                };
+                let entry_index = entry_indices[*index];
+                let id = entries[entry_index].get_id();
+                let dimensions = self.workspace.tabs[tab_index]
+                    .masonry_dimensions
+                    .get(&id)
+                    .copied();
+                let size = tile_thumbnail_size(rect, dimensions, grid_layout, ctx);
+                neighbours.push(below, distance, entry_index, size, dimensions);
+            }
+        }
+
         for index in visible_indices {
             let entry = &entries[entry_indices[index]];
             let local_rect = local_tile_rects[index];
@@ -216,25 +246,8 @@ impl crate::app::types::ViewerApp {
                 .masonry_dimensions
                 .get(&key)
                 .copied();
-            // Never request more pixels than the source actually contains. This
-            // matters for small icons and thumbnails: otherwise Masonry can keep
-            // requesting an impossible high-resolution upgrade.
-            // Cropping to a square needs the short side to cover the tile.
-            let crop_scale =
-                source_dimensions
-                    .filter(|_| grid_layout)
-                    .map_or(1.0, |(width, height)| {
-                        (width.max(height) as f32 / width.min(height).max(1) as f32).min(3.0)
-                    });
             let target_thumbnail_size =
-                ((crate::app::queues::thumbnail_request_size(image_rect, ctx) as f32 * crop_scale)
-                    as u32)
-                    .min(
-                        source_dimensions
-                            .map(|(width, height)| width.max(height))
-                            .unwrap_or(u32::MAX),
-                    )
-                    .max(1);
+                tile_thumbnail_size(image_rect, source_dimensions, grid_layout, ctx);
 
             let best_cached_resolution =
                 self.best_shared_thumbnail_resolution(&thumbnail_source_key);
@@ -271,12 +284,37 @@ impl crate::app::types::ViewerApp {
                 }
                 _ => {}
             }
+            // Neighbouring tiles wait until no visible request is outstanding.
+            if [target_thumbnail_size, target_thumbnail_size.min(128)]
+                .iter()
+                .any(|size| {
+                    self.sidebar_thumbnail_pending.contains(
+                        &crate::app::queues::shared_thumbnail_key(&thumbnail_source_key, *size),
+                    )
+                })
+            {
+                neighbours.visible_pending = true;
+            }
+            neighbours.visible_bytes += thumbnail_bytes(target_thumbnail_size);
 
             // Every state of a tile shares the theme's corner rounding.
             let radius = crate::ui_theme::widget_corner_radius(ui.ctx());
             painter.rect_filled(tile_rect, radius, ui.visuals().faint_bg_color);
             if let Some(texture) = texture {
                 let preview_size = texture.resolution_vec2();
+                // A preview can be cached without its source dimensions having
+                // reached this tab. Lay the tile out from the preview rather
+                // than leaving it square; real dimensions still replace this.
+                let tab = &mut self.workspace.tabs[tab_index];
+                if !tab.masonry_aspect_ratios.contains_key(&key)
+                    && preview_size.x > 0.0
+                    && preview_size.y > 0.0
+                {
+                    tab.masonry_aspect_ratios
+                        .insert(key.clone(), preview_size.x / preview_size.y);
+                    tab.invalidate_masonry_geometry();
+                    ctx.request_repaint();
+                }
                 // The source image remains authoritative for Masonry's layout.
                 // The shared thumbnail pipeline also normalizes preview pixels
                 // to this ratio so the same cached texture looks correct in
@@ -302,10 +340,43 @@ impl crate::app::types::ViewerApp {
                         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                     )
                 };
+                let tall =
+                    source_aspect_ratio <= 1.0 / self.settings_manager.get().tall_image_ratio;
+                let preview = match entry {
+                    crate::imaging::entry::ImageEntry::File(path) if tall => {
+                        crate::app::tall_preview::get(ctx, path)
+                    }
+                    _ => None,
+                };
+                let (texture_id, drawn_rect, uv) = match &preview {
+                    Some(preview) => {
+                        // Fill the tile's width and keep the top of the picture.
+                        let size = preview.resolution_vec2();
+                        let shown = (size.x / size.y) / (image_rect.width() / image_rect.height());
+                        let max = egui::pos2((1.0 / shown).min(1.0), shown.min(1.0));
+                        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, max);
+                        (preview.id(), image_rect, uv)
+                    }
+                    None => (texture.id(), drawn_rect, uv),
+                };
                 painter.add(
                     egui::epaint::RectShape::filled(drawn_rect, radius, egui::Color32::WHITE)
-                        .with_texture(texture.id(), uv),
+                        .with_texture(texture_id, uv),
                 );
+                if tall {
+                    let badge = egui::Rect::from_center_size(
+                        image_rect.center_bottom() - egui::vec2(0.0, 16.0),
+                        egui::vec2(58.0, 20.0),
+                    );
+                    painter.rect_filled(badge, 10.0, egui::Color32::from_black_alpha(170));
+                    painter.text(
+                        badge.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "↕ Tall",
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::WHITE,
+                    );
+                }
             } else {
                 painter.text(
                     image_rect.center(),
@@ -398,6 +469,7 @@ impl crate::app::types::ViewerApp {
             // The current image can therefore show its eye, its multi-select
             // marker, and the normal hover outline at the same time.
             crate::app::tag_badges::paint_dots(ui, image_rect, entry.visibility_path());
+            self.paint_tile_indicators(ui, image_rect, entry);
             if response.hovered() {
                 let visuals = ui.visuals().clone();
                 let hover = visuals.widgets.hovered;
@@ -456,61 +528,122 @@ impl crate::app::types::ViewerApp {
             let selected_entries_for_menu = selected_entries;
             let is_selected = selected.contains(&key);
             crate::app::ui::AppMenu::context_menu(&response, |menu| {
-                if crate::app::ui::AppMenu::item(menu, "Open in Viewer").clicked() {
+                use crate::app::ui::{AppMenu, SvgIcon};
+                // Right-clicking inside the selection acts on all of it;
+                // right-clicking any other tile acts on that tile only.
+                let targets: Vec<&ImageEntry> = if is_selected {
+                    selected_entries_for_menu.to_vec()
+                } else {
+                    vec![&entry_for_menu]
+                };
+                let cloned = || targets.iter().map(|e| (**e).clone()).collect::<Vec<_>>();
+                let files: Vec<std::path::PathBuf> = targets
+                    .iter()
+                    .filter_map(|e| match e {
+                        ImageEntry::File(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let is_file = matches!(entry_for_menu, ImageEntry::File(_));
+                let counted = |verb: &str| {
+                    if targets.len() > 1 {
+                        format!("{verb} ({} items)", targets.len())
+                    } else {
+                        verb.to_owned()
+                    }
+                };
+
+                let strip = |ui: &mut egui::Ui, enabled: bool, icon: SvgIcon, label: &str| {
+                    ui.add_enabled_ui(enabled, |ui| AppMenu::icon_action(ui, icon, label))
+                        .inner
+                        .clicked()
+                };
+                // Favorites use the user's icon style and toggle, as in the main view.
+                let in_favorites = !files.is_empty()
+                    && files.iter().all(|path| {
+                        self.favorite_paths
+                            .iter()
+                            .any(|item| crate::app::queues::paths_equal(item, path))
+                    });
+                let favorite_icon = crate::app::ui::favorite_svg_icon(
+                    &self.settings_manager.get().favorite_icon_style,
+                    in_favorites,
+                );
+                let favorite_label = if in_favorites {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                menu.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if strip(ui, true, SvgIcon::ContextCopy, &counted("Copy / Extract…")) {
+                        *action = Some(MasonryAction::CopyEntries(cloned()));
+                        ui.close();
+                    }
+                    let can_rename = !files.is_empty();
+                    if strip(
+                        ui,
+                        can_rename,
+                        SvgIcon::ContextRename,
+                        &counted("Rename… (F2)"),
+                    ) {
+                        *action = Some(MasonryAction::Rename(cloned()));
+                        ui.close();
+                    }
+                    if strip(ui, is_file, SvgIcon::ContextMove, &counted("Move…")) {
+                        *action = Some(MasonryAction::MoveEntries(cloned()));
+                        ui.close();
+                    }
+                    if strip(ui, is_file, SvgIcon::ContextDelete, &counted("Delete…")) {
+                        *action = Some(MasonryAction::DeleteEntries(cloned()));
+                        ui.close();
+                    }
+                    if strip(ui, true, SvgIcon::ContextShare, &counted("Share…")) {
+                        *action = Some(MasonryAction::Share(cloned()));
+                        ui.close();
+                    }
+                    if strip(ui, is_file, favorite_icon, &counted(favorite_label)) {
+                        *action = Some(if in_favorites {
+                            MasonryAction::RemoveFromFavorites(files.clone())
+                        } else {
+                            MasonryAction::AddToFavorites(files.clone())
+                        });
+                        ui.close();
+                    }
+                });
+                AppMenu::separator(menu);
+
+                let row = |ui: &mut egui::Ui, icon: SvgIcon, label: &str| {
+                    let clicked = AppMenu::icon_item(ui, icon, label).clicked();
+                    if clicked {
+                        ui.close();
+                    }
+                    clicked
+                };
+                if row(menu, SvgIcon::Image, "Open in Viewer") {
                     *action = Some(MasonryAction::Open(entry_for_menu.clone()));
-                    menu.close();
                 }
-                if crate::app::ui::AppMenu::item(menu, "Open in New Tab").clicked() {
+                if row(menu, SvgIcon::ContextNewTab, "Open in New Tab") {
                     *action = Some(MasonryAction::OpenNewTab(entry_for_menu.clone()));
-                    menu.close();
                 }
-                if crate::app::ui::AppMenu::item(menu, "Share…").clicked() {
-                    *action = Some(MasonryAction::Share(entry_for_menu.clone()));
-                    menu.close();
+                if row(menu, SvgIcon::Printer, &counted("Print…")) {
+                    *action = Some(MasonryAction::PrintEntries(cloned()));
                 }
-                if crate::app::ui::AppMenu::item(menu, "Print…").clicked() {
-                    let print_entries = if is_selected {
-                        selected_entries_for_menu
-                            .iter()
-                            .map(|selected_entry| (**selected_entry).clone())
-                            .collect::<Vec<_>>()
-                    } else {
-                        vec![entry_for_menu.clone()]
-                    };
-                    *action = Some(MasonryAction::PrintEntries(print_entries));
-                    menu.close();
+                if row(menu, SvgIcon::BatchConvert, &counted("Batch Convert…")) {
+                    *action = Some(MasonryAction::BatchConvert(cloned()));
                 }
-                if crate::app::ui::AppMenu::item(menu, "Batch Convert…").clicked() {
-                    let convert_entries = if is_selected {
-                        selected_entries_for_menu
-                            .iter()
-                            .map(|selected_entry| (**selected_entry).clone())
-                            .collect::<Vec<_>>()
-                    } else {
-                        vec![entry_for_menu.clone()]
-                    };
-                    *action = Some(MasonryAction::BatchConvert(convert_entries));
-                    menu.close();
-                }
-                crate::app::ui::AppMenu::separator(menu);
-                if crate::app::ui::AppMenu::item_selected(
-                    menu,
-                    is_selected,
-                    if is_selected {
-                        "Deselect entry"
-                    } else {
-                        "Select entry"
-                    },
-                )
-                .clicked()
-                {
+                AppMenu::separator(menu);
+                let (select_icon, select_label) = if is_selected {
+                    (SvgIcon::SelectOn, "Deselect entry")
+                } else {
+                    (SvgIcon::SelectOff, "Select entry")
+                };
+                if row(menu, select_icon, select_label) {
                     *action = Some(MasonryAction::ToggleSelection(key.clone()));
-                    menu.close();
                 }
                 // A single right-clicked image can open a two-pane Compare
                 // workspace with the second pane left empty. When a Compare
                 // destination is pending, the same action fills that workspace.
-                let compare_minimum = 1;
                 let compare_label = if pending_compare_target {
                     "Add to Compare"
                 } else if selected_entries_for_menu.is_empty() {
@@ -518,16 +651,8 @@ impl crate::app::types::ViewerApp {
                 } else {
                     "Compare with selection"
                 };
-                let compare_count = selected_entries_for_menu.len() + usize::from(!is_selected);
-                if crate::app::ui::AppMenu::item_enabled(
-                    menu,
-                    compare_count >= compare_minimum,
-                    compare_label,
-                )
-                .clicked()
-                {
-                    // Materialize the selected collection only when the command is
-                    // actually invoked, not on every frame that a popup is open.
+                if row(menu, SvgIcon::ContextCompare, compare_label) {
+                    // Materialized only when invoked, not on every popup frame.
                     let mut compare_entries = selected_entries_for_menu
                         .iter()
                         .map(|selected_entry| (**selected_entry).clone())
@@ -536,114 +661,70 @@ impl crate::app::types::ViewerApp {
                         compare_entries.push(entry_for_menu.clone());
                     }
                     *action = Some(MasonryAction::CompareEntries(compare_entries));
-                    menu.close();
                 }
-                crate::app::ui::AppMenu::separator(menu);
-                if crate::app::ui::AppMenu::item(menu, "Copy / Extract…").clicked() {
-                    *action = Some(MasonryAction::CopyEntries(vec![entry_for_menu.clone()]));
-                    menu.close();
-                }
+                AppMenu::separator(menu);
                 match &entry_for_menu {
                     ImageEntry::File(path) => {
-                        if crate::app::ui::AppMenu::item(menu, "Move…").clicked() {
-                            *action =
-                                Some(MasonryAction::MoveEntries(vec![entry_for_menu.clone()]));
-                            menu.close();
-                        }
-                        if crate::app::ui::AppMenu::item(menu, "Delete…").clicked() {
-                            *action =
-                                Some(MasonryAction::DeleteEntries(vec![entry_for_menu.clone()]));
-                            menu.close();
-                        }
-                        crate::app::ui::AppMenu::separator(menu);
-                        if crate::app::ui::AppMenu::item(menu, "Open With…").clicked() {
+                        if row(menu, SvgIcon::ContextOpenWith, "Open With…") {
                             *action = Some(MasonryAction::OpenWith(path.clone()));
-                            menu.close();
                         }
-                        if crate::app::ui::AppMenu::item(menu, "Locate in File Manager").clicked() {
+                        if row(menu, SvgIcon::ContextLocate, "Locate in File Manager") {
                             *action = Some(MasonryAction::Reveal(path.clone()));
-                            menu.close();
                         }
-                        if crate::app::ui::AppMenu::item(menu, "Rename… (F2)").clicked() {
-                            *action = Some(MasonryAction::Rename(path.clone()));
-                            menu.close();
+                        if row(menu, SvgIcon::ContextQueue, &counted("Add to Queue")) {
+                            *action = Some(MasonryAction::AddToQueue(files.clone()));
                         }
-                        if crate::app::ui::AppMenu::item(menu, "Add to Queue").clicked() {
-                            *action = Some(MasonryAction::AddToQueue(path.clone()));
-                            menu.close();
-                        }
-                        if crate::app::ui::AppMenu::item(menu, "Add to Favorites").clicked() {
-                            *action = Some(MasonryAction::AddToFavorites(path.clone()));
-                            menu.close();
-                        }
-                        let targets = if is_selected {
-                            selected_entries_for_menu
-                                .iter()
-                                .filter_map(|entry| match &**entry {
-                                    ImageEntry::File(path) => Some(path.clone()),
-                                    _ => None,
-                                })
-                                .collect()
+                        let copy_label = if files.len() > 1 {
+                            "Copy File Paths"
                         } else {
-                            vec![path.clone()]
+                            "Copy File Path"
                         };
-                        if crate::app::ui::AppMenu::item(menu, "Copy File Path").clicked() {
-                            *action = Some(MasonryAction::CopyText(path.display().to_string()));
-                            menu.close();
+                        if row(menu, SvgIcon::ContextCopyPath, copy_label) {
+                            let text = files
+                                .iter()
+                                .map(|path| path.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            *action = Some(MasonryAction::CopyText(text));
                         }
-                        crate::app::tag_badges::menu_in(
+                        crate::app::tag_badges::menu_in_with_eye(
                             menu,
                             "Hide under",
-                            &targets,
+                            &files,
                             path.parent(),
                         );
                     }
-                    ImageEntry::Zip(item) => {
-                        if crate::app::ui::AppMenu::item(menu, "Open Containing Archive").clicked()
-                        {
-                            *action = Some(MasonryAction::OpenArchive(item.archive_path.clone()));
-                            menu.close();
+                    ImageEntry::Zip(_) | ImageEntry::S7z(_) | ImageEntry::Rar(_) => {
+                        let members: Vec<_> = targets
+                            .iter()
+                            .filter_map(|e| match e {
+                                ImageEntry::Zip(item) => Some((&item.archive_path, &item.name)),
+                                ImageEntry::S7z(item) => Some((&item.archive_path, &item.name)),
+                                ImageEntry::Rar(item) => Some((&item.archive_path, &item.name)),
+                                ImageEntry::File(_) => None,
+                            })
+                            .collect();
+                        let clicked_archive = match &entry_for_menu {
+                            ImageEntry::Zip(item) => &item.archive_path,
+                            ImageEntry::S7z(item) => &item.archive_path,
+                            ImageEntry::Rar(item) => &item.archive_path,
+                            ImageEntry::File(path) => path,
+                        };
+                        if row(menu, SvgIcon::ContextArchive, "Open Containing Archive") {
+                            *action = Some(MasonryAction::OpenArchive(clicked_archive.clone()));
                         }
-                        if crate::app::ui::AppMenu::item(menu, "Copy Entry Name").clicked() {
-                            *action = Some(MasonryAction::CopyText(item.name.clone()));
-                            menu.close();
+                        if row(menu, SvgIcon::ContextCopyName, &counted("Copy Entry Name")) {
+                            let text = members
+                                .iter()
+                                .map(|(_, name)| name.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            *action = Some(MasonryAction::CopyText(text));
                         }
-                        crate::app::tag_badges::menu_with_title(
+                        crate::app::tag_badges::menu_with_eye(
                             menu,
                             "Hide this archive under",
-                            &[item.archive_path.clone()],
-                        );
-                    }
-                    ImageEntry::S7z(item) => {
-                        if crate::app::ui::AppMenu::item(menu, "Open Containing Archive").clicked()
-                        {
-                            *action = Some(MasonryAction::OpenArchive(item.archive_path.clone()));
-                            menu.close();
-                        }
-                        if crate::app::ui::AppMenu::item(menu, "Copy Entry Name").clicked() {
-                            *action = Some(MasonryAction::CopyText(item.name.clone()));
-                            menu.close();
-                        }
-                        crate::app::tag_badges::menu_with_title(
-                            menu,
-                            "Hide this archive under",
-                            &[item.archive_path.clone()],
-                        );
-                    }
-                    ImageEntry::Rar(item) => {
-                        if crate::app::ui::AppMenu::item(menu, "Open Containing Archive").clicked()
-                        {
-                            *action = Some(MasonryAction::OpenArchive(item.archive_path.clone()));
-                            menu.close();
-                        }
-                        if crate::app::ui::AppMenu::item(menu, "Copy Entry Name").clicked() {
-                            *action = Some(MasonryAction::CopyText(item.name.clone()));
-                            menu.close();
-                        }
-                        crate::app::tag_badges::menu_with_title(
-                            menu,
-                            "Hide this archive under",
-                            &[item.archive_path.clone()],
+                            std::slice::from_ref(clicked_archive),
                         );
                     }
                 }
@@ -672,6 +753,64 @@ impl crate::app::types::ViewerApp {
             }
         }
     }
+}
+
+impl crate::app::types::ViewerApp {
+    /// Favorite and location marks in a tile's bottom-left corner.
+    fn paint_tile_indicators(&self, ui: &egui::Ui, image_rect: egui::Rect, entry: &ImageEntry) {
+        let favorite = match entry {
+            ImageEntry::File(path) => self
+                .favorite_paths
+                .iter()
+                .any(|item| crate::app::queues::paths_equal(item, path)),
+            // Archive members cannot be added to favorites.
+            _ => false,
+        };
+        let located = crate::app::queues::coordinates(entry, ui.ctx())
+            .flatten()
+            .is_some();
+        let painter = ui.painter().with_clip_rect(image_rect.intersect(ui.clip_rect()));
+        let mut center = image_rect.left_bottom() + egui::vec2(16.0, -16.0);
+        let mut badge = || {
+            painter.circle_filled(center, 12.0, egui::Color32::from_black_alpha(170));
+            let at = center;
+            center.x += 28.0;
+            at
+        };
+        if favorite {
+            let icon = crate::app::ui::favorite_svg_icon(
+                &self.settings_manager.get().favorite_icon_style,
+                true,
+            );
+            let rect = egui::Rect::from_center_size(badge(), egui::Vec2::splat(16.0));
+            let tint = egui::Color32::from_rgb(255, 205, 70);
+            crate::app::ui::paint_svg_icon(ui, rect, icon, tint);
+        }
+        if located {
+            // The pin's tail hangs below its centre.
+            let at = badge() - egui::vec2(0.0, 1.0);
+            crate::app::queues::paint_location_pin(&painter, at);
+        }
+    }
+}
+
+/// The thumbnail size a tile asks for. Never more pixels than the source has:
+/// otherwise small icons keep requesting an impossible upgrade. Cropping to a
+/// square needs the short side to cover the tile.
+fn tile_thumbnail_size(
+    rect: egui::Rect,
+    source_dimensions: Option<(u32, u32)>,
+    grid_layout: bool,
+    ctx: &egui::Context,
+) -> u32 {
+    let crop_scale = source_dimensions
+        .filter(|_| grid_layout)
+        .map_or(1.0, |(width, height)| {
+            (width.max(height) as f32 / width.min(height).max(1) as f32).min(3.0)
+        });
+    ((crate::app::queues::thumbnail_request_size(rect, ctx) as f32 * crop_scale) as u32)
+        .min(source_dimensions.map_or(u32::MAX, |(width, height)| width.max(height)))
+        .max(1)
 }
 
 /// The centered square part of a picture, in texture coordinates.

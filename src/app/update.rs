@@ -27,6 +27,12 @@ impl eframe::App for ViewerApp {
         // Theme reload performs file IO only after a native notification. The
         // visibility watcher polls open-view directory signatures on its worker.
         self.poll_theme_auto_reload(ctx);
+        if self.settings_manager.get().ui_accent_color == "desktop"
+            && crate::ui_theme::poll_desktop_accent(ctx)
+        {
+            let settings = self.settings_manager.get().clone();
+            self.apply_external_theme_from_settings(ctx, &settings);
+        }
         self.poll_visibility_auto_reload(ctx);
 
         // Check for a stable GitHub release at most once every seven days. The
@@ -789,6 +795,7 @@ impl eframe::App for ViewerApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::app::data_ui::render_prompt(self, &ctx);
         crate::app::ui::sync_native_window_decorations(&ctx, self.settings_manager.get());
         // Read before anything draws rounded chrome.
         crate::ui_theme::platform_backdrop::update_window_tiled();
@@ -842,6 +849,7 @@ impl eframe::App for ViewerApp {
         }
 
         // ========== HARDCODED INPUT HANDLING ==========
+        crate::app::queues::close_map_on_escape(self, &ctx);
         self.handle_input(&ctx);
         if crate::imaging::visibility::problem().is_none() {
             self.handle_window_resize(&ctx);
@@ -876,6 +884,7 @@ impl eframe::App for ViewerApp {
         self.render_delete_confirmation(&ctx);
         self.render_file_conflict_dialog(&ctx);
         self.render_batch_convert_dialog(&ctx);
+        self.render_batch_rename_dialog(&ctx);
         self.render_workspace_session_prompt(&ctx);
         crate::app::ui::render_overlay_ui(self, &ctx);
         self.render_print_window(&ctx);
@@ -1015,7 +1024,9 @@ fn render_main_window_panels(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui:
     crate::app::queues::render_left_sidebar(app, ui, ctx);
     app.render_editing_ui(ui, ctx);
     app.process_visibility(ctx);
+    let canvas = ui.available_rect_before_wrap();
     app.render_central_panel(ui, ctx);
+    crate::app::queues::render_map_overlay(app, ctx, canvas);
 }
 
 impl Drop for ViewerApp {

@@ -471,6 +471,13 @@ impl crate::app::types::ViewerApp {
                 tab.compare_rows,
                 tab.compare_empty_panes,
             ));
+            for tag_filter in &tab.masonry_tag_filters {
+                output.push_str(&format!(
+                    "MTAG|{}|{}\n",
+                    tab.id,
+                    encode_field(tag_filter),
+                ));
+            }
             let save_source_roots = tab.kind != WorkspaceTabKind::Viewer || !self.queue_mode;
             if save_source_roots {
                 for directory in &tab.masonry_source_directories {
@@ -779,6 +786,7 @@ pub(super) fn tab_kind_code(kind: WorkspaceTabKind) -> &'static str {
         WorkspaceTabKind::Masonry => "M",
         WorkspaceTabKind::Compare => "C",
         WorkspaceTabKind::Welcome => "W",
+        WorkspaceTabKind::Map => "P",
     }
 }
 
@@ -788,6 +796,7 @@ pub(super) fn parse_tab_kind(code: &str) -> Option<WorkspaceTabKind> {
         "I" => Some(WorkspaceTabKind::Image),
         "M" => Some(WorkspaceTabKind::Masonry),
         "C" => Some(WorkspaceTabKind::Compare),
+        "P" => Some(WorkspaceTabKind::Map),
         "W" => Some(WorkspaceTabKind::Welcome),
         _ => None,
     }
@@ -894,6 +903,18 @@ pub(super) fn load_workspace_session(
                     .unwrap_or(0)
                     .min(16);
                 tabs.push(tab);
+            }
+            "MTAG" if fields.len() >= 3 => {
+                let tab_id = fields[1].parse::<u64>().ok()?;
+                let filter = decode_field(fields[2]);
+                let valid = matches!(filter.as_str(), "favorite" | "map-data" | "system")
+                    || (filter.starts_with("header:") && filter.len() > "header:".len());
+                if valid
+                    && let Some(tab) = tabs.iter_mut().find(|tab| tab.id == tab_id)
+                    && !tab.masonry_tag_filters.contains(&filter)
+                {
+                    tab.masonry_tag_filters.push(filter);
+                }
             }
             "MSOURCE" if fields.len() >= 4 => {
                 let tab_id = fields[1].parse::<u64>().ok()?;

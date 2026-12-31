@@ -35,6 +35,9 @@ pub(crate) fn normalize_transition_exclusions(value: &str) -> String {
 }
 
 mod load;
+pub mod backup;
+pub mod instances;
+pub mod location;
 mod save;
 
 #[cfg(test)]
@@ -52,6 +55,18 @@ pub struct AppSettings {
     pub zoom_step_mouse_right_button: f32,
     pub zoom_step_mouse_wheel: f32,
     pub zoom_step_keyboard: f32,
+    /// Long side / short side from which an image is treated as tall (or wide).
+    pub tall_image_ratio: f32,
+    /// Part of the view one wheel notch scrolls a tall or wide image.
+    pub long_scroll_fraction: f32,
+    /// Themes change only the look; layout stays that of the JPEG Viewer theme.
+    pub keep_viewer_look: bool,
+    /// Previous/next buttons at the left and right of the view.
+    pub show_side_navigation_buttons: bool,
+    pub show_side_navigation_buttons_preference_configured: bool,
+    /// Whether Previous/Next controls appear beside the slideshow control.
+    pub show_slideshow_navigation_buttons: bool,
+    pub show_slideshow_navigation_buttons_preference_configured: bool,
     pub window_pos: Option<[f32; 2]>,
     pub window_size: Option<[f32; 2]>,
     /// Preferred display identifier, "primary" for the primary display, or "current"
@@ -257,6 +272,12 @@ pub struct AppSettings {
     pub compact_mode: bool,
     /// Thumbnail entry size for the Browse, Queue, and Favorites lists.
     pub browse_entry_size: f32,
+    /// Whether navigating past either end of the Browse list wraps around.
+    pub browse_repeat: bool,
+    /// Play the desktop notice sound when navigating past an end of the list.
+    pub list_end_sound: bool,
+    /// Index of the chosen map theme.
+    pub map_theme: u8,
     pub queue_entry_size: f32,
     pub favorites_entry_size: f32,
     /// Forward subsequent launches to the existing application process.
@@ -305,6 +326,13 @@ impl Default for AppSettings {
             zoom_step_mouse_right_button: 1.2,
             zoom_step_mouse_wheel: 1.2,
             zoom_step_keyboard: 1.2,
+            tall_image_ratio: 4.0,
+            long_scroll_fraction: 1.0 / 3.0,
+            keep_viewer_look: true,
+            show_side_navigation_buttons: true,
+            show_side_navigation_buttons_preference_configured: false,
+            show_slideshow_navigation_buttons: true,
+            show_slideshow_navigation_buttons_preference_configured: false,
             window_pos: None,
             window_size: None,
             window_default_monitor: "current".to_string(),
@@ -430,6 +458,11 @@ impl Default for AppSettings {
             settings_sidebar_width: 360.0,
             compact_mode: false,
             browse_entry_size: 176.0,
+            // Fork: manual navigation stops at the first/last image
+            // unless the user explicitly enables repeating.
+            browse_repeat: false,
+            list_end_sound: false,
+            map_theme: 0,
             queue_entry_size: 176.0,
             favorites_entry_size: 176.0,
             single_instance_enabled: false,
@@ -450,7 +483,7 @@ impl Default for AppSettings {
             image_fit_mode: "big_only".to_string(),
             fit_window_to_image: false,
             fit_window_limit: "monitor".to_string(),
-            fit_window_monitor_offset: 64.0,
+            fit_window_monitor_offset: 72.0,
             fit_window_min_width: 512.0,
             fit_window_max_width: 1600.0,
             fit_window_min_height: 512.0,
@@ -508,13 +541,35 @@ impl SettingsManager {
             settings_write_timer.finish("Settings schema migration persistence completed");
         }
 
-        Self {
+        let mut manager = Self {
             path,
             settings,
             last_error: error,
             dirty: false,
             dirty_since: None,
+        };
+        // Not after a load error: saving would replace the file that failed.
+        if manager.last_error.is_none() {
+            manager.import_map_theme();
         }
+        manager
+    }
+
+    /// The map theme used to have its own file. Moves it into the settings and
+    /// removes the file once they are saved.
+    fn import_map_theme(&mut self) {
+        let old = self.path.with_file_name("map-theme.txt");
+        let Ok(text) = fs::read_to_string(&old) else {
+            return;
+        };
+        if let Ok(theme) = text.trim().parse() {
+            self.settings.map_theme = theme;
+            if let Err(error) = self.save() {
+                eprintln!("Could not move the map theme into settings.ini: {error}");
+                return;
+            }
+        }
+        let _ = fs::remove_file(old);
     }
 
     /// Get the settings path inside the portable `data` directory beside
@@ -522,6 +577,8 @@ impl SettingsManager {
     /// legacy file beside the executable) are migrated on first launch.
     fn get_settings_path() -> PathBuf {
         let filename = "settings.ini";
+        // Fork: settings always live in `data\` beside the executable
+        // (location::data_dir() is pinned to the same folder).
         let target = crate::portable::data_dir().join(filename);
 
         if !target.exists() {

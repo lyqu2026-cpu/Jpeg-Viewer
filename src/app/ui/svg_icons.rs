@@ -60,6 +60,12 @@ macro_rules! svg_icons {
 
 svg_icons! {
     AppLogo              => "app-logo",
+    FillWidth            => "fill-width",
+    ScrollUp             => "scroll-up",
+    ScrollDown           => "scroll-down",
+    SelectOn             => "select-on",
+    SelectOff            => "select-off",
+    BatchConvert         => "batch-convert",
     Hamburger            => "hamburger",
     NavigationPrevious   => "navigation-previous",
     NavigationNext       => "navigation-next",
@@ -86,6 +92,7 @@ svg_icons! {
     Hue                  => "hue",
     Fullscreen           => "fullscreen",
     Pin                  => "pin",
+    Map                  => "map",
     Unpin                => "unpin",
     SidebarShow          => "sidebar-show",
     SidebarHide          => "sidebar-hide",
@@ -179,6 +186,7 @@ impl SvgIcon {
             Self::Hue => Some("hue"),
             Self::Fullscreen => Some("fullscreen"),
             Self::Pin => Some("pin"),
+            Self::Map => Some("map"),
             Self::Unpin => Some("unpin"),
             Self::SidebarShow => Some("sidebar_show"),
             Self::SidebarHide => Some("sidebar_hide"),
@@ -232,6 +240,9 @@ impl SvgIcon {
             Self::Image => Some("image"),
             Self::Startup => Some("startup"),
             Self::AppLogo | Self::ReturnToViewer => None,
+            Self::FillWidth => None,
+            Self::ScrollUp | Self::ScrollDown => None,
+            Self::SelectOn | Self::SelectOff | Self::BatchConvert => None,
         }
     }
 }

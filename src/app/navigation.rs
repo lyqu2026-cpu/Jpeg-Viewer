@@ -103,17 +103,21 @@ impl ViewerApp {
 
         let len = self.image_entries.len();
 
-        // Manual navigation stops at the first/last image instead of
-        // wrapping around. Only an explicitly repeating queue wraps;
-        // slideshow looping is governed by its own setting.
-        let new_index = if self.queue_mode && self.queue_repeat {
-            (self.current_index as i32 + direction).rem_euclid(len as i32) as usize
-        } else {
+        let settings = self.settings_manager.get();
+        let repeats = settings.browse_repeat;
+        let target = self.current_index as i32 + direction;
+        if settings.list_end_sound && !(0..len as i32).contains(&target) {
+            crate::platform::notice_sound::play();
+        }
+
+        let new_index = if !repeats {
             let candidate = self.current_index as i32 + direction;
             if candidate < 0 || candidate >= len as i32 {
                 return;
             }
             candidate as usize
+        } else {
+            (self.current_index as i32 + direction).rem_euclid(len as i32) as usize
         };
 
         self.navigate_to_index_with_source(ctx, new_index, false, direction > 0);
@@ -180,7 +184,7 @@ impl ViewerApp {
         // independent from the main-view choice.
         self.navigation_transition_from_slideshow = from_slideshow;
         // Slideshow advances are always forward; manual next/previous retains
-        // the signed navigation request.
+        // the signed navigation request, including wrap-around at collection ends.
         self.navigation_transition_forward = from_slideshow || forward;
         if !from_slideshow {
             self.slideshow_previous_texture = None;
@@ -300,11 +304,6 @@ impl ViewerApp {
             (self.current_index + 1) % len
         };
          */
-        if self.queue_mode && !self.queue_repeat && self.current_index + 1 >= len {
-            self.slideshow_enabled = false;
-            self.update_window_title(ctx);
-            return;
-        }
         let new_index = (self.current_index + 1) % len;
 
         // Keep the outgoing texture so the transition can blend/slide between

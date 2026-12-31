@@ -59,6 +59,24 @@ pub fn resolve_main_ui_placement(preference: &str, ctx: &egui::Context) -> &'sta
     }
 }
 
+/// Whether the user, or failing that the theme, explicitly keeps navigation on
+/// screen. "Automatic" is not a request to keep it.
+pub fn navigation_kept_on_screen(
+    settings: &crate::settings::AppSettings,
+    ctx: &egui::Context,
+) -> bool {
+    match settings.navigation_ui_auto_hide_preference.as_str() {
+        "off" => true,
+        "on" => false,
+        _ => {
+            super::preferences::active_theme_feature_preferences(ctx)
+                .navigation_auto_hide
+                .as_deref()
+                == Some("off")
+        }
+    }
+}
+
 /// Resolve the three-state auto-hide preference. In Automatic mode, auto-hide is
 /// disabled for non-native toolbar placements so controls remain available in
 /// their theme-selected header/footer position.
@@ -108,24 +126,16 @@ pub fn set_look_profile(ctx: &egui::Context, preference: &str) {
             super::external::builtin_theme_feature_preferences(profile),
         );
     }
-    // Keep platform integration separate from theme rendering. The platform
-    // detector reads the compositor's own setting once here; frame-time code only
-    // consumes the resulting generic capability flag.
-    let desktop_allows_frosted =
-        super::platform::detect_platform_frosted_windows(ctx.global_style().visuals.dark_mode)
-            .unwrap_or(true);
     ctx.data_mut(|data| {
         data.insert_temp(
             egui::Id::unique("jpeg_viewer_look_profile"),
             profile.to_string(),
         );
-        data.insert_temp(
-            egui::Id::unique("jpeg_viewer_desktop_allows_frosted"),
-            desktop_allows_frosted,
-        );
     });
-    let effective_blur = super::backdrop::os_background_blur_enabled(ctx);
-    crate::ui_theme::platform_backdrop::set_enabled(effective_blur);
+    // Keep platform integration separate from theme rendering: rendering only
+    // consumes the generic capability flags that this reads.
+    super::backdrop::update_desktop_frosted_settings(ctx);
+    super::backdrop::sync_os_background_blur(ctx);
 }
 
 #[cfg(test)]

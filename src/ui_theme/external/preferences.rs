@@ -19,6 +19,9 @@ pub struct ThemeFeaturePreferences {
     pub os_background_blur: Option<bool>,
     pub navigation_ui_show_metadata: Option<bool>,
     pub navigation_ui_show_image_counter: Option<bool>,
+    pub show_side_navigation_buttons: Option<bool>,
+    pub show_slideshow_navigation_buttons: Option<bool>,
+    pub navigation_ui_show_fullscreen_button: Option<bool>,
     pub main_view_background_opacity: Option<f32>,
     pub workspace_tabs_in_titlebar: Option<bool>,
     pub center_custom_window_title: Option<bool>,
@@ -58,6 +61,9 @@ impl ThemeDefinition {
             os_background_blur: boolean("os_background_blur"),
             navigation_ui_show_metadata: boolean("navigation_ui_show_metadata"),
             navigation_ui_show_image_counter: boolean("navigation_ui_show_image_counter"),
+            show_side_navigation_buttons: boolean("show_side_navigation_buttons"),
+            show_slideshow_navigation_buttons: boolean("show_slideshow_navigation_buttons"),
+            navigation_ui_show_fullscreen_button: boolean("navigation_ui_show_fullscreen_button"),
             main_view_background_opacity: declared("main_view_background_opacity")
                 .then(|| {
                     self.preferences
@@ -83,6 +89,42 @@ impl ThemeDefinition {
             supports_button_animations: self.capabilities.features.contains("button_animations"),
         }
     }
+}
+
+impl ThemeFeaturePreferences {
+    /// Keep this theme's visual preferences and take placement and behavior
+    /// from `layout`.
+    pub fn with_layout_of(self, layout: Self) -> Self {
+        Self {
+            main_ui_placement: layout.main_ui_placement,
+            desktop_menu_bar: layout.desktop_menu_bar,
+            navigation_auto_hide: layout.navigation_auto_hide,
+            custom_titlebar_navigation: layout.custom_titlebar_navigation,
+            navigation_ui_show_metadata: layout.navigation_ui_show_metadata,
+            navigation_ui_show_image_counter: layout.navigation_ui_show_image_counter,
+            show_side_navigation_buttons: layout.show_side_navigation_buttons,
+            show_slideshow_navigation_buttons: layout.show_slideshow_navigation_buttons,
+            navigation_ui_show_fullscreen_button: layout.navigation_ui_show_fullscreen_button,
+            workspace_tabs_in_titlebar: layout.workspace_tabs_in_titlebar,
+            center_custom_window_title: layout.center_custom_window_title,
+            ..self
+        }
+    }
+}
+
+/// The bundled JPEG Viewer theme, the reference for the intended layout.
+pub fn viewer_layout_theme() -> Option<&'static ThemeDefinition> {
+    static THEME: OnceLock<Option<ThemeDefinition>> = OnceLock::new();
+    THEME
+        .get_or_init(|| {
+            load_embedded_theme(
+                "jpeg-viewer",
+                include_str!("../../../themes/jpeg-viewer/theme.toml"),
+            )
+            .ok()
+            .map(|loaded| loaded.definition)
+        })
+        .as_ref()
 }
 
 /// Resolve the feature defaults shipped with the legacy Look profiles from the
@@ -165,6 +207,18 @@ mod tests {
     }
 
     #[test]
+    fn desktop_themes_request_their_navigation_layout() {
+        for profile in ["cosmic", "gnome"] {
+            let theme = builtin_theme_feature_preferences(profile);
+            assert_eq!(theme.navigation_ui_show_metadata, Some(false));
+            assert_eq!(theme.navigation_ui_show_image_counter, Some(false));
+            assert_eq!(theme.show_slideshow_navigation_buttons, Some(false));
+            assert_eq!(theme.show_side_navigation_buttons, Some(true));
+            assert_eq!(theme.navigation_ui_show_fullscreen_button, Some(true));
+        }
+    }
+
+    #[test]
     fn capability_without_preference_does_not_invent_a_default() {
         let theme = load_embedded_theme(
             "native",
@@ -174,5 +228,43 @@ mod tests {
         .definition;
         let preferences = theme.feature_preferences();
         assert_eq!(preferences.button_animations, None);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::ui_theme::external::ThemeMode;
+
+    #[test]
+    fn keeping_the_viewer_look_borrows_layout_but_not_styling() {
+        let viewer = viewer_layout_theme().unwrap();
+        let win98 = load_embedded_theme("win98", include_str!("../../../themes/win98/theme.toml"))
+            .unwrap()
+            .definition;
+
+        let preferences = win98
+            .feature_preferences()
+            .with_layout_of(viewer.feature_preferences());
+        assert_eq!(preferences.main_ui_placement.as_deref(), Some("native"));
+        assert_eq!(preferences.desktop_menu_bar.as_deref(), Some("off"));
+        assert_eq!(preferences.dialup_reveal, Some(true));
+        assert_eq!(preferences.title_bar_color_mode.as_deref(), Some("system"));
+
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let theme = win98.resolve_variant(mode).unwrap();
+            let layout = viewer.resolve_variant(mode).unwrap();
+            let merged = theme.with_layout_of(&layout);
+            let token = |variant: &crate::ui_theme::external::ResolvedThemeVariant,
+                         section: &str,
+                         key: &str| variant.data[section].get(key).cloned();
+            for (section, key) in [("geometry", "density"), ("toolbar", "padding_x")] {
+                assert_eq!(token(&merged, section, key), token(&layout, section, key));
+            }
+            for (section, key) in [("geometry", "corner_style"), ("buttons", "style")] {
+                assert_eq!(token(&merged, section, key), token(&theme, section, key));
+            }
+            assert_eq!(merged.data["colors"], theme.data["colors"]);
+        }
     }
 }

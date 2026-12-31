@@ -361,6 +361,26 @@ impl ViewerApp {
         AppMenu::separator(ui);
         section_label(ui, "Interface");
         ui.spacing_mut().item_spacing.y = 10.0;
+        let mut side_buttons = crate::ui_theme::side_navigation_buttons_enabled(&settings, ctx);
+        if switch_row(ui, &mut side_buttons, "Previous / next side buttons") {
+            let _ = self.settings_manager.update(|value| {
+                value.show_side_navigation_buttons = side_buttons;
+                value.show_side_navigation_buttons_preference_configured = true;
+            });
+        }
+        let mut slideshow_navigation =
+            crate::ui_theme::slideshow_navigation_buttons_enabled(&settings, ctx);
+        if switch_row(
+            ui,
+            &mut slideshow_navigation,
+            "Previous / next beside slideshow",
+        ) {
+            let _ = self.settings_manager.update(|value| {
+                value.show_slideshow_navigation_buttons = slideshow_navigation;
+                value.show_slideshow_navigation_buttons_preference_configured = true;
+            });
+            ctx.request_repaint();
+        }
         let mut metadata = crate::ui_theme::navigation_metadata_enabled(&settings, ctx);
         if switch_row(ui, &mut metadata, "Image info button") {
             let _ = self.settings_manager.update(|value| {

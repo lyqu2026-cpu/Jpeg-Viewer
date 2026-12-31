@@ -13,12 +13,24 @@ pub fn update_overlay_visibility(app: &mut ViewerApp, ctx: &egui::Context) {
            return;
        }
     */
+    // Masonry and Compare are working surfaces rather than immersive views:
+    // their controls stay up in fullscreen and regardless of auto-hide.
+    use crate::app::workspace::WorkspaceTabKind;
+    if matches!(
+        app.workspace.active_kind(),
+        WorkspaceTabKind::Masonry | WorkspaceTabKind::Compare
+    ) {
+        set_visible(app, ctx, true);
+        ctx.set_cursor_icon(egui::CursorIcon::Default);
+        return;
+    }
+
     if app.image_entries.is_empty() {
         return;
     }
 
     let settings = app.settings_manager.get().clone();
-    if !crate::ui_theme::navigation_auto_hide_enabled(&settings, ctx) {
+    if !app.navigation_auto_hides(ctx) {
         set_visible(app, ctx, true);
         ctx.set_cursor_icon(egui::CursorIcon::Default);
         return;
@@ -45,6 +57,17 @@ pub fn update_overlay_visibility(app: &mut ViewerApp, ctx: &egui::Context) {
     if !window_focused || !mouse_over_window {
         set_visible(app, ctx, false);
         ctx.set_cursor_icon(egui::CursorIcon::Default);
+        return;
+    }
+
+    // Never hide controls from under the pointer. Toolbars, menus and floating
+    // buttons live in layers above the background picture and panels.
+    let over_controls = ctx
+        .input(|input| input.pointer.hover_pos())
+        .and_then(|pointer| ctx.layer_id_at(pointer))
+        .is_some_and(|layer| layer.order != egui::Order::Background);
+    if over_controls {
+        set_visible(app, ctx, true);
         return;
     }
 

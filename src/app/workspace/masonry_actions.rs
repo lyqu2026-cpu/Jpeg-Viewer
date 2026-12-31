@@ -4,7 +4,7 @@ use super::helpers::*;
 use super::*;
 
 impl crate::app::types::ViewerApp {
-    pub(super) fn open_masonry_entry_in_viewer(
+    pub(crate) fn open_masonry_entry_in_viewer(
         &mut self,
         masonry_tab_index: usize,
         entry: &ImageEntry,
@@ -157,7 +157,7 @@ impl crate::app::types::ViewerApp {
         match action {
             MasonryAction::Open(entry) => self.open_masonry_entry_in_viewer(tab_index, &entry, ctx),
             MasonryAction::OpenNewTab(entry) => self.open_entry_in_image_tab(entry, true, ctx),
-            MasonryAction::Share(entry) => self.share_entry(&entry),
+            MasonryAction::Share(entries) => self.share_entries(&entries),
             MasonryAction::PrintEntries(entries) => self.print_entries(entries, ctx),
             MasonryAction::BatchConvert(entries) => self.open_batch_convert_dialog(entries),
             MasonryAction::ToggleSelection(entry_id) => {
@@ -185,16 +185,31 @@ impl crate::app::types::ViewerApp {
                     self.workspace.delete_confirmation = Some((tab_id, files, archive_count));
                 }
             }
-            MasonryAction::AddToQueue(path) => {
-                let added = self.add_queue_path(path);
-                self.queue_status = Some(if added {
-                    "Added image to Queue.".into()
-                } else {
-                    "Image is already in Queue.".into()
-                });
+            MasonryAction::AddToQueue(paths) => {
+                let total = paths.len();
+                let mut added = 0;
+                for path in paths {
+                    added += usize::from(self.add_queue_path(path));
+                }
+                self.queue_status = Some(format!("Added {added} of {total} to Queue."));
             }
-            MasonryAction::AddToFavorites(path) => self.add_favorite_path(path),
-            MasonryAction::Rename(path) => self.begin_rename(&path),
+            MasonryAction::AddToFavorites(paths) => {
+                let total = paths.len();
+                for path in paths {
+                    self.add_favorite_path(path);
+                }
+                if total > 1 {
+                    self.queue_status = Some(format!("{total} images are in Favorites."));
+                }
+            }
+            MasonryAction::RemoveFromFavorites(paths) => {
+                for path in &paths {
+                    self.remove_favorite_path(path);
+                }
+            }
+            MasonryAction::Rename(entries) => self.begin_rename_entries(&entries),
+            MasonryAction::RenameSelected => self.begin_rename_entries(&selected_entries),
+            MasonryAction::ShareSelected => self.share_entries(&selected_entries),
             MasonryAction::Reveal(path) => {
                 if let Err(error) = crate::app::external_open::reveal_in_file_manager(&path) {
                     self.queue_status = Some(format!("Could not locate file: {error}"));

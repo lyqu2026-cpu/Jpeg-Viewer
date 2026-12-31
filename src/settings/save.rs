@@ -103,6 +103,34 @@ impl SettingsManager {
             settings.zoom_step_mouse_wheel.clamp(1.05, 2.0).to_string(),
         );
         section.set(
+            "show_side_navigation_buttons",
+            settings.show_side_navigation_buttons.to_string(),
+        );
+        section.set(
+            "show_side_navigation_buttons_preference_configured",
+            settings
+                .show_side_navigation_buttons_preference_configured
+                .to_string(),
+        );
+        section.set(
+            "show_slideshow_navigation_buttons",
+            settings.show_slideshow_navigation_buttons.to_string(),
+        );
+        section.set(
+            "show_slideshow_navigation_buttons_preference_configured",
+            settings
+                .show_slideshow_navigation_buttons_preference_configured
+                .to_string(),
+        );
+        section.set(
+            "tall_image_ratio",
+            settings.tall_image_ratio.clamp(1.5, 10.0).to_string(),
+        );
+        section.set(
+            "long_scroll_fraction",
+            settings.long_scroll_fraction.clamp(0.1, 1.0).to_string(),
+        );
+        section.set(
             "zoom_step_keyboard",
             settings.zoom_step_keyboard.clamp(1.05, 2.0).to_string(),
         );
@@ -392,6 +420,7 @@ impl SettingsManager {
         );
         section.set("theme_preference", &settings.theme_preference);
         section.set("external_theme_id", &settings.external_theme_id);
+        section.set("keep_viewer_look", settings.keep_viewer_look.to_string());
         section.set("external_theme_light_id", &settings.external_theme_light_id);
         section.set("external_theme_dark_id", &settings.external_theme_dark_id);
         section.set(
@@ -636,6 +665,9 @@ impl SettingsManager {
             "settings_sidebar_width",
             settings.settings_sidebar_width.to_string(),
         );
+        section.set("browse_repeat", settings.browse_repeat.to_string());
+        section.set("list_end_sound", settings.list_end_sound.to_string());
+        section.set("map_theme", settings.map_theme.to_string());
         section.set(
             "compact_mode",
             if settings.compact_mode {

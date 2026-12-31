@@ -16,14 +16,14 @@ fn render_tab_popout_badge(
     let response = ui.interact(rect, id, egui::Sense::click());
     let visuals = ui.visuals();
     let accent = if is_open {
-        egui::Color32::from_rgb(67, 190, 130)
+        visuals.selection.stroke.color
     } else {
         visuals.weak_text_color()
     };
     let fill = if response.hovered() {
         visuals.widgets.hovered.bg_fill
     } else if is_open {
-        egui::Color32::from_rgba_unmultiplied(67, 190, 130, 24)
+        visuals.selection.bg_fill.gamma_multiply(0.35)
     } else {
         visuals.widgets.inactive.bg_fill
     };
@@ -369,7 +369,7 @@ impl crate::app::types::ViewerApp {
                 }
                 self.should_stop_caching = false;
             }
-            WorkspaceTabKind::Masonry | WorkspaceTabKind::Compare | WorkspaceTabKind::Welcome => {
+            WorkspaceTabKind::Masonry | WorkspaceTabKind::Compare | WorkspaceTabKind::Welcome | WorkspaceTabKind::Map => {
                 self.stop_preloading_for_workspace();
             }
         }
@@ -602,6 +602,37 @@ impl crate::app::types::ViewerApp {
         added
     }
 
+    /// Opens the full map in its own tab, reusing the tab if one exists.
+    pub(crate) fn open_map_tab(
+        &mut self,
+        ctx: &egui::Context,
+        entries: Vec<ImageEntry>,
+        here: (f64, f64),
+    ) {
+        let source = self
+            .workspace
+            .active_tab()
+            .filter(|tab| tab.kind != WorkspaceTabKind::Map)
+            .map(|tab| tab.id);
+        self.snapshot_active_viewer_tab();
+        let found = self
+            .workspace
+            .tabs
+            .iter()
+            .position(|tab| tab.kind == WorkspaceTabKind::Map);
+        let index = found.unwrap_or_else(|| {
+            let id = self.workspace.allocate_id();
+            let tab = WorkspaceTab::new(id, "Map".into(), WorkspaceTabKind::Map);
+            self.workspace.tabs.push(tab);
+            self.workspace.tabs.len() - 1
+        });
+        self.workspace.tabs[index].entries = entries;
+        self.workspace.active_index = index;
+        self.workspace.home_page_visible = false;
+        self.stop_preloading_for_workspace();
+        crate::app::queues::reset_map_view(ctx, source, here);
+    }
+
     pub(crate) fn close_workspace_tab(&mut self, id: u64) {
         self.snapshot_active_viewer_tab();
         let Some(index) = self.workspace.tabs.iter().position(|tab| tab.id == id) else {
@@ -671,14 +702,15 @@ impl crate::app::types::ViewerApp {
                 && tab.kind != WorkspaceTabKind::Welcome
         });
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
-        let inline_titlebar_tabs =
-            !crate::app::ui::uses_native_titlebar(self.settings_manager.get())
+        // A desktop menu bar, in its own row or the title bar, hosts the tabs.
+        let inline_tabs = crate::app::ui::uses_desktop_menu_bar(ctx)
+            || (!crate::app::ui::uses_native_titlebar(self.settings_manager.get())
                 && crate::ui_theme::workspace_tabs_in_titlebar_enabled(
                     self.settings_manager.get(),
                     ctx,
                 )
-                && !fullscreen;
-        has_secondary_tabs && !inline_titlebar_tabs && (!fullscreen || self.overlay_visible)
+                && !fullscreen);
+        has_secondary_tabs && !inline_tabs && (!fullscreen || self.overlay_visible)
     }
 
     /// Whether the navigation hamburger is hosted by the workspace strip.
@@ -704,11 +736,13 @@ impl crate::app::types::ViewerApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
     ) -> f32 {
-        if crate::app::ui::uses_native_titlebar(self.settings_manager.get())
-            || !crate::ui_theme::workspace_tabs_in_titlebar_enabled(
+        let follows_menu = crate::app::ui::uses_desktop_menu_bar(ctx);
+        let in_titlebar = !crate::app::ui::uses_native_titlebar(self.settings_manager.get())
+            && crate::ui_theme::workspace_tabs_in_titlebar_enabled(
                 self.settings_manager.get(),
                 ctx,
-            )
+            );
+        if !(follows_menu || in_titlebar)
             || ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
             || self.workspace.tabs.len() <= 1
         {
@@ -751,18 +785,19 @@ impl crate::app::types::ViewerApp {
                         == crate::ui_theme::ThemeCaptionButtonStyle::Classic
             });
         let caption_button_width = if classic_titlebar { 22.0 } else { 46.0 };
-        let controls_width = caption_button_width * 3.0 + 4.0;
+        // Only a title bar has caption buttons and a drag region to leave room for.
+        let in_menu_row =
+            follows_menu && !crate::app::ui::desktop_menu_bar_in_custom_titlebar(self, ctx);
+        let controls_width = if in_menu_row {
+            0.0
+        } else {
+            caption_button_width * 3.0 + 4.0
+        };
         let tab_gap = 3.0;
         let desired_tabs_width = tabs
             .iter()
             .map(|(_, title, kind, _)| {
-                let icon = match kind {
-                    WorkspaceTabKind::Viewer => "▣",
-                    WorkspaceTabKind::Image => "▧",
-                    WorkspaceTabKind::Masonry => "",
-                    WorkspaceTabKind::Compare => "⇄",
-                    WorkspaceTabKind::Welcome => "⌂",
-                };
+                let icon = kind.glyph("▣");
                 let short_title = if title.chars().count() > 16 {
                     format!("{}…", title.chars().take(15).collect::<String>())
                 } else {
@@ -780,7 +815,7 @@ impl crate::app::types::ViewerApp {
             })
             .sum::<f32>()
             + tab_gap * tabs.len().saturating_sub(1) as f32;
-        let min_drag_width = 84.0;
+        let min_drag_width = if in_menu_row { 0.0 } else { 84.0 };
         let tab_width = desired_tabs_width.min(
             (ui.available_width() - controls_width - min_drag_width - 4.0)
                 .max(0.0)
@@ -793,8 +828,18 @@ impl crate::app::types::ViewerApp {
         let mut activate = None;
         let mut close = None;
         let mut toggle_popout_sidebar = None;
-        let row_height = if classic_titlebar { 24.0 } else { 36.0 };
-        let chip_height = if classic_titlebar { 22.0 } else { 28.0 };
+        // In the menu row the tabs keep to its height, so opening one does not
+        // move the content underneath.
+        let row_height = if in_menu_row {
+            ui.spacing().interact_size.y
+        } else if classic_titlebar {
+            24.0
+        } else {
+            36.0
+        };
+        let chip_height: f32 = if classic_titlebar { 22.0 } else { 28.0 };
+        let chip_height = chip_height.min(row_height - 2.0);
+        let mut tab_rects = Vec::new();
         ui.allocate_ui_with_layout(
             egui::vec2(tab_width, row_height),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -820,13 +865,7 @@ impl crate::app::types::ViewerApp {
                                     let can_close =
                                         !(*kind == WorkspaceTabKind::Viewer && *id == 1);
                                     let has_popout_indicator = *kind == WorkspaceTabKind::Image;
-                                    let icon = match kind {
-                                        WorkspaceTabKind::Viewer => "▣",
-                                        WorkspaceTabKind::Image => "▧",
-                                        WorkspaceTabKind::Masonry => "▦",
-                                        WorkspaceTabKind::Compare => "⇄",
-                                        WorkspaceTabKind::Welcome => "⌂",
-                                    };
+                                    let icon = if *kind == WorkspaceTabKind::Masonry { "▦" } else { kind.glyph("▣") };
                                     let short_title = if title.chars().count() > 16 {
                                         format!("{}…", title.chars().take(15).collect::<String>())
                                     } else {
@@ -841,6 +880,7 @@ impl crate::app::types::ViewerApp {
                                         egui::vec2(width, chip_height),
                                         egui::Sense::hover(),
                                     );
+                                    tab_rects.push((*id, rect));
                                     let visuals = row.visuals().clone();
                                     let rounding = crate::ui_theme::tab_corner_radius(ctx);
                                     let hovered = ctx
@@ -996,6 +1036,8 @@ impl crate::app::types::ViewerApp {
                     });
             },
         );
+
+        self.drag_reorder_workspace_tabs(ctx, &tab_rects);
 
         if let Some(id) = close {
             self.close_workspace_tab(id);
@@ -1163,9 +1205,16 @@ impl crate::app::types::ViewerApp {
                                 // When the tab strip hosts the menu, keep it before the
                                 // first tab rather than overlaying or following the tabs.
                                 if show_tab_strip_hamburger {
+                                    self.sidebar_drawer_ui(ctx, row);
+                                    row.add_space(2.0);
                                     self.render_hamburger_ui(row);
                                     row.add_space(2.0);
                                 }
+                                let sidebar_width = if show_tab_strip_hamburger {
+                                    crate::app::constants::BTN_GSIZE * 1.5 + 6.0
+                                } else {
+                                    0.0
+                                };
                                 let hamburger_width = if show_tab_strip_hamburger {
                                     theme_tokens
                                         .as_ref()
@@ -1195,8 +1244,11 @@ impl crate::app::types::ViewerApp {
                                         self.activate_masonry_from_navigation_button();
                                     }
                                 }
-                                let tab_viewport_width =
-                                    (body_width - hamburger_width - masonry_toggle_width).max(0.0);
+                                let tab_viewport_width = (body_width
+                                    - sidebar_width
+                                    - hamburger_width
+                                    - masonry_toggle_width)
+                                    .max(0.0);
                                 row.allocate_ui_with_layout(
                                     egui::vec2(tab_viewport_width, 32.0),
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -1204,7 +1256,7 @@ impl crate::app::types::ViewerApp {
                                         scroll_host.set_min_width(tab_viewport_width);
                                         scroll_host.set_max_width(tab_viewport_width);
                                         egui::ScrollArea::horizontal()
-                                            .id_salt("workspace_firefox_tab_strip")
+                                            .id_salt("workspace_tab_strip")
                                             .auto_shrink([false, true])
                                             .max_width(tab_viewport_width)
                                             .max_height(32.0)
@@ -1214,13 +1266,7 @@ impl crate::app::types::ViewerApp {
                                                     for (id, title, kind, active, has_popout) in
                                                         &descriptors
                                                     {
-                                                        let icon = match kind {
-                                                            WorkspaceTabKind::Viewer => "▣",
-                                                            WorkspaceTabKind::Image => "▧",
-                                                            WorkspaceTabKind::Masonry => "",
-                                                            WorkspaceTabKind::Compare => "⇄",
-                                                            WorkspaceTabKind::Welcome => "✦",
-                                                        };
+                                                        let icon = kind.glyph("▣");
                                                         let display_title =
                                                             if title.chars().count() > 20 {
                                                                 format!(
@@ -1420,6 +1466,31 @@ impl crate::app::types::ViewerApp {
             },
         );
 
+        self.drag_reorder_workspace_tabs(ctx, &tab_rects);
+
+        if let Some(id) = close {
+            self.close_workspace_tab(id);
+        } else if let Some(id) = activate {
+            self.request_activate_workspace_tab(id, ctx);
+        }
+        if let Some(tab_id) = toggle_popout_sidebar {
+            if !self.popouts.settings_sidebar_open(tab_id) {
+                self.show_edit_menu = false;
+                self.crop_tool_active = false;
+                self.crop_drag_start_image = None;
+                self.crop_drag_state = None;
+                self.perspective_tool_active = false;
+                self.perspective_drag_state = None;
+            }
+            self.popouts.toggle_settings_sidebar(tab_id);
+        }
+    }
+
+    fn drag_reorder_workspace_tabs(
+        &mut self,
+        ctx: &egui::Context,
+        tab_rects: &[(u64, egui::Rect)],
+    ) {
         // Reorder while the pointer is down over another tab. The active tab is
         // tracked by its stable ID, so reordering cannot accidentally activate a
         // different workspace.
@@ -1437,23 +1508,6 @@ impl crate::app::types::ViewerApp {
             } else {
                 self.workspace.dragging_tab_id = None;
             }
-        }
-
-        if let Some(id) = close {
-            self.close_workspace_tab(id);
-        } else if let Some(id) = activate {
-            self.request_activate_workspace_tab(id, ctx);
-        }
-        if let Some(tab_id) = toggle_popout_sidebar {
-            if !self.popouts.settings_sidebar_open(tab_id) {
-                self.show_edit_menu = false;
-                self.crop_tool_active = false;
-                self.crop_drag_start_image = None;
-                self.crop_drag_state = None;
-                self.perspective_tool_active = false;
-                self.perspective_drag_state = None;
-            }
-            self.popouts.toggle_settings_sidebar(tab_id);
         }
     }
 

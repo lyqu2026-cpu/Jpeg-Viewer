@@ -504,6 +504,11 @@ impl ViewerApp {
         if self.is_home_surface_active() {
             return;
         }
+        let selected = self.masonry_selection();
+        if !selected.is_empty() {
+            self.begin_rename_entries(&selected);
+            return;
+        }
         let path = self
             .image_entries
             .get(self.current_index)
@@ -739,7 +744,7 @@ impl ViewerApp {
             current_root.as_ref(),
             &entries,
             &roots,
-            self.queue_repeat,
+            self.settings_manager.get().browse_repeat,
         ) else {
             if !previous.is_empty() {
                 self.slideshow_enabled = false;

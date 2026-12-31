@@ -61,11 +61,28 @@ pub(crate) fn apply_fit_window_padding(
     }
 }
 
+pub(crate) fn render_list_end(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let settings = app.settings_manager.get();
+    let (mut repeat, mut sound) = (settings.browse_repeat, settings.list_end_sound);
+    let before = (repeat, sound);
+    ui.label("At the end of the Browse list");
+    crate::ui_theme::switch(ui, &mut repeat, "Repeat the list");
+    ui.weak("Also applies to queues.");
+    crate::ui_theme::switch(ui, &mut sound, "Notice sound past either end");
+    if (repeat, sound) != before {
+        let _ = app.settings_manager.update(|settings| {
+            settings.browse_repeat = repeat;
+            settings.list_end_sound = sound;
+        });
+    }
+}
+
 pub fn render(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     ui.add_space(4.0);
     render_main_view_background(app, ui);
     ui.separator();
     render_navigation_options(app, ui, ctx);
+    render_list_end(app, ui);
     ui.separator();
     render_image_fit_mode(app, ui, ctx);
     ui.separator();
@@ -79,8 +96,24 @@ pub fn render(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     );
     ui.separator();
     crate::app::settings_menu::settings_search_anchor(ui, "viewing_zoom_sensitivity", |ui| {
-        render_zoom_step(app, ui);
+        crate::app::settings_menu::section(
+            ui,
+            "viewing_zoom_sensitivity",
+            crate::app::ui::SvgIcon::Input,
+            "Zoom sensitivity",
+            true,
+            |ui| render_zoom_step(app, ui),
+        );
     });
+    ui.separator();
+    crate::app::settings_menu::section(
+        ui,
+        "viewing_image_navigation",
+        crate::app::ui::SvgIcon::NavigationNext,
+        "Image navigation",
+        true,
+        |ui| render_image_navigation(app, ui),
+    );
     ui.separator();
     crate::app::settings_menu::section(
         ui,
@@ -213,6 +246,52 @@ fn render_navigation_options(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui:
             ui.separator();
             ui.label(egui::RichText::new("Navigation UI elements").strong());
             let settings = app.settings_manager.get().clone();
+            let mut show_side_buttons =
+                crate::ui_theme::side_navigation_buttons_enabled(&settings, ctx);
+            ui.horizontal(|ui| {
+                if crate::ui_theme::switch(
+                    ui,
+                    &mut show_side_buttons,
+                    "Previous / next side buttons",
+                ) {
+                    let _ = app.settings_manager.update(|settings| {
+                        settings.show_side_navigation_buttons = show_side_buttons;
+                        settings.show_side_navigation_buttons_preference_configured = true;
+                    });
+                    ctx.request_repaint();
+                }
+                if settings.show_side_navigation_buttons_preference_configured
+                    && crate::app::ui::small_button(ui, "Use theme default").clicked()
+                {
+                    let _ = app.settings_manager.update(|settings| {
+                        settings.show_side_navigation_buttons_preference_configured = false;
+                    });
+                    ctx.request_repaint();
+                }
+            });
+            let mut show_slideshow_navigation =
+                crate::ui_theme::slideshow_navigation_buttons_enabled(&settings, ctx);
+            ui.horizontal(|ui| {
+                if crate::ui_theme::switch(
+                    ui,
+                    &mut show_slideshow_navigation,
+                    "Previous / next beside slideshow",
+                ) {
+                    let _ = app.settings_manager.update(|settings| {
+                        settings.show_slideshow_navigation_buttons = show_slideshow_navigation;
+                        settings.show_slideshow_navigation_buttons_preference_configured = true;
+                    });
+                    ctx.request_repaint();
+                }
+                if settings.show_slideshow_navigation_buttons_preference_configured
+                    && crate::app::ui::small_button(ui, "Use theme default").clicked()
+                {
+                    let _ = app.settings_manager.update(|settings| {
+                        settings.show_slideshow_navigation_buttons_preference_configured = false;
+                    });
+                    ctx.request_repaint();
+                }
+            });
             let mut show_metadata = crate::ui_theme::navigation_metadata_enabled(&settings, ctx);
             ui.horizontal(|ui| {
                 if crate::ui_theme::switch(ui, &mut show_metadata, "Show image metadata") {
@@ -350,11 +429,6 @@ fn render_image_fit_mode(app: &mut ViewerApp, ui: &mut egui::Ui, ctx: &egui::Con
 }
 
 fn render_zoom_step(app: &mut ViewerApp, ui: &mut egui::Ui) {
-    crate::app::settings_menu::subsection_heading(
-        ui,
-        crate::app::ui::SvgIcon::Input,
-        "Zoom sensitivity",
-    );
     let mut step_mouse_right_button = app
         .settings_manager
         .get()
@@ -420,6 +494,50 @@ fn render_zoom_step(app: &mut ViewerApp, ui: &mut egui::Ui) {
     ui.label(
         egui::RichText::new(
             "Used by keyboard zoom, mouse-wheel zoom, and right-button drag sensitivity.",
+        )
+        .small()
+        .weak(),
+    );
+}
+
+fn render_image_navigation(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    crate::app::settings_menu::subsection_heading(
+        ui,
+        crate::app::ui::SvgIcon::FillWidth,
+        "Tall images",
+    );
+    let mut tall_ratio = app.settings_manager.get().tall_image_ratio;
+    let tall_label = format!("Tall image · Height at least {tall_ratio:.1}× the width");
+    crate::ui_theme::labeled_slider(ui, tall_label, |ui| {
+        ui.add(crate::ui_theme::BorderedSlider::new(
+            egui::Slider::new(&mut tall_ratio, 1.5..=10.0).step_by(0.1),
+        ))
+    });
+    if (tall_ratio - app.settings_manager.get().tall_image_ratio).abs() > f32::EPSILON {
+        let _ = app
+            .settings_manager
+            .update(|settings| settings.tall_image_ratio = tall_ratio);
+    }
+
+    let mut percent = (app.settings_manager.get().long_scroll_fraction * 100.0).round();
+    let before = percent;
+    let step_label = format!("Scroll step · {percent:.0}% of the window per wheel notch");
+    crate::ui_theme::labeled_slider(ui, step_label, |ui| {
+        ui.add(crate::ui_theme::BorderedSlider::new(
+            egui::Slider::new(&mut percent, 10.0..=100.0)
+                .step_by(1.0)
+                .show_value(false),
+        ))
+    });
+    if percent != before {
+        let _ = app
+            .settings_manager
+            .update(|settings| settings.long_scroll_fraction = percent / 100.0);
+    }
+    ui.label(
+        egui::RichText::new(
+            "Tall images get scrolling controls and a top preview in Masonry. \
+             Very wide images use the same ratio.",
         )
         .small()
         .weak(),

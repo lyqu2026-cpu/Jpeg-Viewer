@@ -48,6 +48,8 @@ pub fn render(app: &mut ViewerApp, ui: &mut egui::Ui, _ctx: &egui::Context) {
             }
         });
         ui.add_space(6.0);
+        crate::app::data_ui::render_section(app, ui);
+        ui.add_space(6.0);
 
         if let Some(err) = app.settings_manager.last_error() {
             ui.horizontal_wrapped(|ui| {
@@ -60,3 +62,4 @@ pub fn render(app: &mut ViewerApp, ui: &mut egui::Ui, _ctx: &egui::Context) {
         }
     });
 }
+

@@ -29,7 +29,7 @@ pub(crate) fn render_theme_selection(app: &mut ViewerApp, ui: &mut egui::Ui, ctx
     ui.add_enabled_ui(app.theme_registry.discovery_complete(), |ui| {
         render_theme_combo(
             ui,
-            "Theme for both modes",
+            "Theme",
             "external_theme_both_modes",
             &mut selected,
             None,
@@ -622,7 +622,14 @@ fn open_user_theme_folder(app: &mut ViewerApp) {
 }
 
 pub(super) fn user_theme_directory() -> PathBuf {
-    crate::portable::data_dir().join("themes")
+    if let Some(themes) = crate::settings::location::portable_themes() {
+        return themes;
+    }
+    let root = dirs::data_local_dir()
+        .or_else(dirs::config_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    root.join("JPEG Viewer").join("themes")
 }
 
 pub(super) fn is_user_theme_file(path: &Path) -> bool {

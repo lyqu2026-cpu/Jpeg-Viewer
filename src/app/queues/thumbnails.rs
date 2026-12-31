@@ -744,6 +744,8 @@ const DIMENSION_QUEUE_TIMEOUT: Duration = Duration::from_secs(120);
 const THUMBNAIL_QUEUE_TIMEOUT: Duration = Duration::from_secs(120);
 const MASONRY_PLACEHOLDER_PRIORITY: u8 = 12;
 const MASONRY_THUMBNAIL_PRIORITY: u8 = 10;
+const MASONRY_PREFETCH_BELOW_PRIORITY: u8 = 3;
+const MASONRY_PREFETCH_ABOVE_PRIORITY: u8 = 2;
 const SIDEBAR_THUMBNAIL_PRIORITY: u8 = 0;
 const SIDEBAR_DIMENSION_PRIORITY: u8 = 6;
 const SIDEBAR_PREFETCH_PRIORITY: u8 = 20;
@@ -1329,11 +1331,7 @@ fn decode_file_thumbnail_fallback(
         .min(MAX_JPEG_VIEWER_DECODE_THUMBNAIL_SIZE)
         .max(1);
 
-    if !is_raw
-        && let Some(embedded) = extract_embedded_metadata_thumbnail(&bytes)
-        && let Ok(image) = image::load_from_memory(&embedded)
-    {
-        let image = image.to_rgba8();
+    if !is_raw && let Some(image) = extract_embedded_metadata_thumbnail(&bytes) {
         let embedded_resolution = image.width().max(image.height());
         offer_thumbnail_candidate(&mut best_candidate, image, "EXIF embedded preview");
 
@@ -1829,7 +1827,9 @@ fn fit_thumbnail_to(
 
 /// Prefer a standard EXIF-embedded JPEG thumbnail before decoding the full source.
 /// This is common in JPEGs and some TIFF-based camera files.
-fn extract_embedded_metadata_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+/// The preview is returned in display orientation: it is usually stored in the
+/// same sensor orientation as the main image, with the tag kept in the parent.
+fn extract_embedded_metadata_thumbnail(bytes: &[u8]) -> Option<image::RgbaImage> {
     // kamadak-exif exposes the thumbnail IFD's offset and length tags, but does
     // not provide an `Exif::thumbnail()` byte-slice accessor. Locate the TIFF
     // header inside the EXIF APP1 payload, then use those tags to extract bytes.
@@ -1855,7 +1855,19 @@ fn extract_embedded_metadata_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     let tiff_start = marker_start.checked_add(exif_marker.len())?;
     let start = tiff_start.checked_add(offset)?;
     let end = start.checked_add(length)?;
-    Some(bytes.get(start..end)?.to_vec())
+    let mut image = image::load_from_memory(bytes.get(start..end)?).ok()?;
+
+    // The thumbnail IFD's own tag wins; otherwise inherit the main image's.
+    if let Some(orientation) = exif
+        .get_field(exif::Tag::Orientation, exif::In::THUMBNAIL)
+        .and_then(|field| field.value.get_uint(0))
+        .or_else(|| exif_orientation(&exif))
+        .and_then(|value| u8::try_from(value).ok())
+        .and_then(image::metadata::Orientation::from_exif)
+    {
+        image.apply_orientation(orientation);
+    }
+    Some(image.to_rgba8())
 }
 
 fn decode_checked_sidebar_image(
@@ -2733,6 +2745,47 @@ impl ViewerApp {
         self.sidebar_thumbnail_failed
             .contains(&shared_thumbnail_key(key, requested_size))
             || self.sidebar_thumbnail_failed.contains(key)
+    }
+
+    /// Prepare a thumbnail for a tile just outside the viewport, behind all
+    /// visible work. Below the viewport goes ahead of above it.
+    pub(crate) fn prefetch_masonry_thumbnail(
+        &mut self,
+        entry: crate::imaging::entry::ImageEntry,
+        target_size: u32,
+        source_dimensions: Option<(u32, u32)>,
+        below: bool,
+        ctx: &egui::Context,
+    ) {
+        let source_key = source_thumbnail_key(&entry);
+        let cache_key = shared_thumbnail_key(&source_key, target_size);
+        let priority = if below {
+            MASONRY_PREFETCH_BELOW_PRIORITY
+        } else {
+            MASONRY_PREFETCH_ABOVE_PRIORITY
+        };
+        match entry {
+            crate::imaging::entry::ImageEntry::File(path) => self.request_sized_sidebar_thumbnail(
+                path,
+                cache_key,
+                target_size,
+                source_dimensions,
+                priority,
+                ctx,
+                true,
+                false,
+                false,
+            ),
+            archive_entry => self.request_sized_archive_thumbnail(
+                archive_entry,
+                cache_key,
+                target_size,
+                priority,
+                ctx,
+                Some(source_key),
+                false,
+            ),
+        }
     }
 
     /// Request a resolution-appropriate thumbnail for Masonry. The size is part

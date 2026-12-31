@@ -52,9 +52,13 @@ impl ThemeSearchRoots {
     pub fn for_current_installation() -> Self {
         let mut roots = Vec::new();
 
-        // Portable user themes live in `data/themes` beside the executable
-        // and take precedence over the bundled `themes` directory below.
-        roots.push(crate::portable::data_dir().join("themes"));
+        roots.extend(crate::settings::location::portable_themes());
+        if let Some(data_dir) = dirs::data_local_dir() {
+            roots.push(data_dir.join("JPEG Viewer").join("themes"));
+        }
+        if let Some(config_dir) = dirs::config_dir() {
+            roots.push(config_dir.join("JPEG Viewer").join("themes"));
+        }
 
         if let Ok(executable) = std::env::current_exe() {
             if let Some(parent) = executable.parent() {

@@ -2,11 +2,14 @@
 
 > **Fork note (lyqu2026-cpu/Jpeg-Viewer):** based on upstream
 > [MobinWeekend/Jpeg-Viewer](https://github.com/MobinWeekend/Jpeg-Viewer)
-> v0.5.0. Differences: fixes an infinite background re-decode loop (high CPU)
-> when the current image's extension does not match its actual format; all
+> v0.5.2. Differences: all
 > user data lives in a `data\` folder beside the executable (settings,
 > visibility rules, user themes, caches — existing `%APPDATA%` settings are
-> migrated on first launch); the built-in updater checks this fork; only the
+> migrated on first launch; upstream's optional data-location/move UI is
+> pinned to `data\`); the extension-mismatch warning shows at most once per
+> image per launch; manual navigation stops at the first/last image instead
+> of wrapping ("Repeat the list" defaults off); the built-in updater checks
+> this fork; only the
 > Windows x64 portable ZIP is published. All GitHub Actions workflows are
 > manual-dispatch only.
 
@@ -31,12 +34,13 @@ The principle is simple: **better hardware should improve the experience, not de
 ## Features
 
 - **Formats & archives:** JPEG, PNG, GIF, WebP, TIFF, AVIF, HEIC, JPEG XL, SVG, HDR/EXR, camera RAW, ZIP, 7z, and RAR.
-- **Browsing & navigation:** Keyboard, mouse, and trackpad controls; zoom, pan, fullscreen, compact mode, recent files, and pinned shortcuts.
-- **Collections & queues:** Browse, Favorites, Info, and Queue sidebars; searchable Masonry grids, sorting, filtering, grouping, multi-selection, and saved viewing lists.
+- **Browsing & navigation:** Keyboard, mouse, and trackpad controls; zoom, pan, fullscreen, compact mode, configurable previous/next controls, recent files, and pinned shortcuts.
+- **Collections & queues:** Browse, Favorites, Info, and Queue sidebars; searchable Masonry grids with multi-select tag filters (Favorites, GPS map data, System tags, and exclusion headers), sorting, grouping, multi-selection, and saved viewing lists.
 - **Tabs & comparison:** Browser-style image, Masonry, and Compare tabs; synchronized zoom and pan, flexible layouts, image alignment, and floating image windows.
 - **Image editing:** Crop, resize, rotate, flip, color adjustments, undo/redo, and export.
 - **Printing & PDF:** Multi-photo page layouts, Best Fit, Masonry and Nesting, physical image sizing, margins and gaps, auto-rotation, halftone screening, live preview, and multipage PDF export.
 - **Masonry batch conversion:** Convert selected images to PNG, JPEG, WebP, TIFF, BMP, TGA, or QOI with optional aspect-ratio-preserving size limits, configurable worker threads, and flexible output destinations.
+- **Map browsing:** Open image locations on the map; double-click the full-size map to zoom in.
 - **Slideshows & playback:** Configurable intervals, playback speed, transitions, pan/zoom motion, and looping.
 - **Appearance & window management:** Light/dark themes, desktop-inspired looks, accent colors, transparency, UI scaling, automatic window sizing, and drag gestures.
 - **Performance:** Glow/OpenGL rendering by default, optional experimental WGPU, progressive mipmap uploads, virtual texturing, background decoding, preloading, configurable caching, and frame limiting.
@@ -158,6 +162,21 @@ Masonry **Batch Convert…** converts the clicked image or current selection to 
 
 - [Getting Started](QUICK_START.md) — installation, controls, navigation, printing, batch conversion, editing, appearance, and troubleshooting.
 - **In-app Help:** Press **F1** and open **Printing & conversion** for the print and batch-conversion workflow, or use the Keyboard and Mouse tabs for controls.
+
+## Contributors
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/MobinWeekend"><img src="https://avatars.githubusercontent.com/u/44635056?v=4" width="80" height="80" alt=""><br><sub><b>MobinWeekend</b></sub></a></td>
+    <td align="center"><a href="https://github.com/lyqu2026-cpu"><img src="https://avatars.githubusercontent.com/u/334332696?v=4" width="80" height="80" alt=""><br><sub><b>lyqu2026-cpu</b></sub></a></td>
+  </tr>
+</table>
+<!-- contributors:end -->
+
+## AI-assisted development
+
+This project is AI-assisted: AI tools have been used to help develop it.
 
 ## License
 

@@ -160,6 +160,50 @@ impl SettingsManager {
                     {
                         settings.zoom_step_mouse_wheel = step_mouse_wheel;
                     }
+                    if let Some(value) = section.get("show_side_navigation_buttons")
+                        && let Ok(show) = value.parse::<bool>()
+                    {
+                        settings.show_side_navigation_buttons = show;
+                    }
+                    // Without a marker, only a value that differs from the
+                    // application default is known to be the user's choice.
+                    settings.show_side_navigation_buttons_preference_configured = section
+                        .get("show_side_navigation_buttons_preference_configured")
+                        .map_or_else(
+                            || {
+                                settings.show_side_navigation_buttons
+                                    != AppSettings::default().show_side_navigation_buttons
+                            },
+                            Self::parse_bool,
+                        );
+                    if let Some(value) = section.get("show_slideshow_navigation_buttons")
+                        && let Ok(show) = value.parse::<bool>()
+                    {
+                        settings.show_slideshow_navigation_buttons = show;
+                    }
+                    // Without a marker, only a value that differs from the
+                    // application default is known to be the user's choice.
+                    settings.show_slideshow_navigation_buttons_preference_configured = section
+                        .get("show_slideshow_navigation_buttons_preference_configured")
+                        .map_or_else(
+                            || {
+                                settings.show_slideshow_navigation_buttons
+                                    != AppSettings::default().show_slideshow_navigation_buttons
+                            },
+                            Self::parse_bool,
+                        );
+                    if let Some(value) = section.get("tall_image_ratio")
+                        && let Ok(ratio) = value.parse::<f32>()
+                        && (1.5..=10.0).contains(&ratio)
+                    {
+                        settings.tall_image_ratio = ratio;
+                    }
+                    if let Some(value) = section.get("long_scroll_fraction")
+                        && let Ok(fraction) = value.parse::<f32>()
+                        && (0.1..=1.0).contains(&fraction)
+                    {
+                        settings.long_scroll_fraction = fraction;
+                    }
                     if let Some(value) = section.get("zoom_step_keyboard")
                         && let Ok(step_keyboard) = value.parse::<f32>()
                         && step_keyboard.is_finite()
@@ -514,6 +558,17 @@ impl SettingsManager {
                     {
                         settings.settings_sidebar_width = width;
                     }
+                    if let Some(value) = section.get("browse_repeat") {
+                        settings.browse_repeat = Self::parse_bool(value);
+                    }
+                    if let Some(value) = section.get("map_theme")
+                        && let Ok(theme) = value.parse()
+                    {
+                        settings.map_theme = theme;
+                    }
+                    if let Some(value) = section.get("list_end_sound") {
+                        settings.list_end_sound = Self::parse_bool(value);
+                    }
                     if let Some(value) = section.get("compact_mode") {
                         settings.compact_mode = Self::parse_bool(value);
                     }
@@ -724,6 +779,7 @@ impl SettingsManager {
                     if let Some(value) = section.get("ui_accent_color")
                         && ([
                             "auto",
+                            "desktop",
                             "teal",
                             "blue",
                             "purple",
@@ -948,6 +1004,9 @@ impl SettingsManager {
                                         || byte == b'_'
                                 }))
                     };
+                    if let Some(value) = section.get("keep_viewer_look") {
+                        settings.keep_viewer_look = Self::parse_bool(value);
+                    }
                     if let Some(value) = section.get("external_theme_id")
                         && valid_theme_id(value)
                     {
